@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.EditorInput;
@@ -149,7 +148,7 @@ namespace AutoCADFoundations
                     List<SectionScale> scales = BoreholeReader.DetectScales(
                         _document.Database, _marks, data.Boreholes);
                     var details = new List<string>();
-                    var allMissing = new List<string>();
+                    var missingByScale = new List<List<string>>();
                     count = 0;
                     using (TemplateBlocks template = TemplateBlocks.Open(DefaultTemplate))
                     {
@@ -163,7 +162,7 @@ namespace AutoCADFoundations
                                 drawer.Draw(data, boreholes[index - 1].X, boreholes[index].X, scale);
                             int created = boreholes.Count - 1;
                             count += created;
-                            allMissing.AddRange(missing);
+                            missingByScale.Add(missing);
                             details.Add($"Разрез {scaleIndex + 1}: " +
                                         $"{TextValues.FormatLevel(scale.MinimumLevel)}…" +
                                         $"{TextValues.FormatLevel(scale.MaximumLevel)} м, " +
@@ -171,7 +170,7 @@ namespace AutoCADFoundations
                         }
                     }
                     scaleInfo = $"Подходящих разрезов: {scales.Count}.\n" + string.Join("\n", details);
-                    List<string> distinctMissing = allMissing.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    List<string> distinctMissing = BoreholeReader.MissingOnAllScales(missingByScale);
                     skipped = distinctMissing.Count == 0
                         ? string.Empty
                         : $"Не найдены и пропущены скважины: {string.Join(", ", distinctMissing)}.\n";

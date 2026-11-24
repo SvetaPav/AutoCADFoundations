@@ -54,6 +54,17 @@ namespace AutoCADFoundations
                 .ToList();
         }
 
+        public static List<string> MissingOnAllScales(IReadOnlyList<List<string>> missingByScale)
+        {
+            if (missingByScale.Count == 0)
+                return new List<string>();
+            return missingByScale[0]
+                .Where(name => missingByScale.All(missing =>
+                    missing.Contains(name, StringComparer.OrdinalIgnoreCase)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
         public static List<Borehole> Select(
             Database database,
             IReadOnlyCollection<ScaleMark> marks,
