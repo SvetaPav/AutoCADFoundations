@@ -100,6 +100,7 @@ namespace AutoCADFoundations
     {
         private const string GxrLayer = "GXR_ОФОРМЛЕНИЕ_РАЗРЕЗА";
         private const string TextScaleLayer = "Абсолютная отметка";
+        private const string DirectTextScaleLayer = "Масштабная линейка";
         private static readonly HashSet<string> GxrBlocks = new HashSet<string> { "GXR_406", "GXR_408" };
         private static readonly HashSet<string> TickBlocks = new HashSet<string> { "11", "22" };
 
@@ -125,7 +126,8 @@ namespace AutoCADFoundations
 
                 foreach (ObjectId id in modelSpace)
                 {
-                    var blockReference = transaction.GetObject(id, OpenMode.ForRead) as BlockReference;
+                    DBObject item = transaction.GetObject(id, OpenMode.ForRead);
+                    var blockReference = item as BlockReference;
                     if (blockReference != null)
                     {
                         string effectiveName = BlockReferenceNames.Effective(transaction, blockReference);
@@ -154,15 +156,31 @@ namespace AutoCADFoundations
                         continue;
                     }
 
-                    if (transaction.GetObject(id, OpenMode.ForRead) is MText text && text.Layer == TextScaleLayer)
+                    if (item is MText text)
                     {
-                        texts.Add(new TextCandidate
+                        if (text.Layer == DirectTextScaleLayer)
                         {
-                            Position = text.Location,
-                            Height = text.TextHeight,
-                            Contents = text.Contents,
-                            Id = text.ObjectId
-                        });
+                            if (TextValues.TryParseLevel(text.Text, out double level))
+                            {
+                                marks.Add(new ScaleMark
+                                {
+                                    X = text.Location.X,
+                                    Y = text.Location.Y,
+                                    Level = level,
+                                    Id = text.ObjectId
+                                });
+                            }
+                        }
+                        else if (text.Layer == TextScaleLayer)
+                        {
+                            texts.Add(new TextCandidate
+                            {
+                                Position = text.Location,
+                                Height = text.TextHeight,
+                                Contents = text.Text,
+                                Id = text.ObjectId
+                            });
+                        }
                     }
                 }
                 transaction.Commit();
@@ -198,8 +216,9 @@ namespace AutoCADFoundations
         {
             if (marks.Count == 0)
                 throw new InvalidOperationException(
-                    "В чертеже не найдена поддерживаемая высотная шкала. Нужны блоки GXR_406/GXR_408 " +
-                    "либо числовые подписи на слое «Абсолютная отметка» с блоками 11/22.");
+                    "В чертеже не найдена поддерживаемая высотная шкала. Нужны блоки GXR_406/GXR_408, " +
+                    "числовые подписи на слое «Абсолютная отметка» с блоками 11/22 " +
+                    "либо подписи на слое «Масштабная линейка».");
 
             var scales = new List<SectionScale>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -228,8 +247,9 @@ namespace AutoCADFoundations
         {
             if (marks.Count == 0)
                 throw new InvalidOperationException(
-                    "В чертеже не найдена поддерживаемая высотная шкала. Нужны блоки GXR_406/GXR_408 " +
-                    "либо числовые подписи на слое «Абсолютная отметка» с блоками 11/22.");
+                    "В чертеже не найдена поддерживаемая высотная шкала. Нужны блоки GXR_406/GXR_408, " +
+                    "числовые подписи на слое «Абсолютная отметка» с блоками 11/22 " +
+                    "либо подписи на слое «Масштабная линейка».");
 
             ScaleMark nearest = marks.OrderBy(mark =>
                 Math.Pow(mark.X - pickedPoint.X, 2) + Math.Pow(mark.Y - pickedPoint.Y, 2)).First();

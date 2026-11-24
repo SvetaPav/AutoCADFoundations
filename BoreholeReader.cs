@@ -16,8 +16,10 @@ namespace AutoCADFoundations
 
     internal static class BoreholeReader
     {
+        private const string DirectBoreholeLayer = "Выработки";
+
         private static readonly Regex LabelRegex = new Regex(
-            @"скв(?:ажина)?\s*[.,:]?\s*([A-ZА-Я0-9]+(?:-[A-ZА-Я0-9]+)*)",
+            @"скв(?:ажина|(?=[\s.,:;0-9]))\s*[.,:]?\s*([A-ZА-Я0-9]+(?:-[A-ZА-Я0-9]+)*)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private sealed class GxrLabel
@@ -135,6 +137,8 @@ namespace AutoCADFoundations
                 scale.UnitsPerMetre * 2.0);
             double minimumY = scale.MinimumY - verticalMargin;
             double maximumY = scale.MaximumY + verticalMargin;
+            double directMinimumY = scale.MinimumY - Math.Max(
+                verticalMargin, scale.UnitsPerMetre * 3.0);
             double nextScaleX = marks
                 .Where(mark => mark.X > scale.X + 1.0 && mark.Y >= minimumY && mark.Y <= maximumY)
                 .Select(mark => mark.X)
@@ -156,14 +160,22 @@ namespace AutoCADFoundations
                     DBObject item = transaction.GetObject(id, OpenMode.ForRead);
                     if (item is MText mtext)
                     {
-                        AddLabel(boreholes, mtext.Contents, mtext.Location.X, mtext.Location.Y,
-                            scale.X, nextScaleX, minimumY, maximumY);
+                        if (mtext.Layer == DirectBoreholeLayer)
+                            AddDirectLabel(boreholes, mtext.Text, mtext.Location.X, mtext.Location.Y,
+                                scale.X, nextScaleX, directMinimumY, maximumY);
+                        else
+                            AddLabel(boreholes, mtext.Text, mtext.Location.X, mtext.Location.Y,
+                                scale.X, nextScaleX, minimumY, maximumY);
                         continue;
                     }
                     if (item is DBText dbText)
                     {
-                        AddLabel(boreholes, dbText.TextString, dbText.Position.X, dbText.Position.Y,
-                            scale.X, nextScaleX, minimumY, maximumY);
+                        if (dbText.Layer == DirectBoreholeLayer)
+                            AddDirectLabel(boreholes, dbText.TextString, dbText.Position.X, dbText.Position.Y,
+                                scale.X, nextScaleX, directMinimumY, maximumY);
+                        else
+                            AddLabel(boreholes, dbText.TextString, dbText.Position.X, dbText.Position.Y,
+                                scale.X, nextScaleX, minimumY, maximumY);
                         continue;
                     }
                     if (!(item is BlockReference block))
@@ -248,6 +260,24 @@ namespace AutoCADFoundations
                 name = Regex.Replace(name, @"^скв(?:ажина)?\s*[.,:]?\s*",
                     string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             return Regex.Replace(name, @"\s+", string.Empty).ToUpperInvariant();
+        }
+
+        private static void AddDirectLabel(
+            ICollection<Borehole> boreholes,
+            string contents,
+            double x,
+            double y,
+            double scaleX,
+            double nextScaleX,
+            double minimumY,
+            double maximumY)
+        {
+            string name = NormalizeName(contents);
+            if (!name.Any(char.IsDigit) ||
+                !Regex.IsMatch(name, @"^[A-ZА-Я0-9]+(?:-[A-ZА-Я0-9]+)*$") ||
+                x <= scaleX + 1.0 || x >= nextScaleX - 1.0 || y < minimumY || y > maximumY)
+                return;
+            boreholes.Add(new Borehole { Name = name, X = x, Y = y });
         }
 
         private static void AddLabel(
