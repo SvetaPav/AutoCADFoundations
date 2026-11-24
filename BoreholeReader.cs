@@ -31,7 +31,8 @@ namespace AutoCADFoundations
             Database database,
             IReadOnlyCollection<ScaleMark> marks,
             SectionScale scale,
-            string requestedNames)
+            string requestedNames,
+            out List<string> missingNames)
         {
             List<Borehole> available = Read(database, marks, scale);
             if (available.Count == 0)
@@ -50,21 +51,30 @@ namespace AutoCADFoundations
                     "Ростверк строится между каждой соседней парой.");
 
             var selected = new List<Borehole>();
+            missingNames = new List<string>();
             foreach (string name in requested)
             {
                 List<Borehole> matches = available.Where(borehole =>
                     NamesMatch(borehole.NormalizedName, name)).ToList();
                 if (matches.Count == 0)
                 {
-                    string names = string.Join(", ", available.OrderBy(borehole => borehole.X)
-                        .Select(borehole => borehole.Name));
-                    throw new InvalidOperationException(
-                        $"Скважина «{name}» не найдена в выбранном разрезе. Доступны: {names}.");
+                    missingNames.Add(name);
+                    continue;
                 }
                 if (matches.Count > 1)
                     throw new InvalidOperationException(
                         $"Скважина «{name}» встречается в выбранном разрезе несколько раз. Уточните разрез.");
                 selected.Add(matches[0]);
+            }
+
+            if (selected.Count < 2)
+            {
+                string names = string.Join(", ", available.OrderBy(borehole => borehole.X)
+                    .Select(borehole => borehole.Name));
+                string missing = string.Join(", ", missingNames);
+                throw new InvalidOperationException(
+                    "После пропуска отсутствующих скважин осталось меньше двух — нанесение невозможно. " +
+                    $"Не найдены: {missing}. Доступны: {names}.");
             }
 
             selected = selected.OrderBy(borehole => borehole.X).ToList();

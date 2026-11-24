@@ -68,17 +68,20 @@ namespace AutoCADFoundations
                         }
 
                         List<Borehole> boreholes = BoreholeReader.Select(
-                            document.Database, marks, scale, data.Boreholes);
+                            document.Database, marks, scale, data.Boreholes, out List<string> missing);
                         for (int index = 1; index < boreholes.Count; index++)
                         {
                             drawer.Draw(data, boreholes[index - 1].X, boreholes[index].X, scale);
                         }
                         previous = data;
+                        string skipped = missing.Count == 0
+                            ? string.Empty
+                            : $"Не найдены и пропущены скважины: {string.Join(", ", missing)}.\n";
                         editor.WriteMessage(
-                            $"\nСекция {data.Name}: нанесено фундаментов — {boreholes.Count - 1}.\n");
+                            $"\n{skipped}Секция {data.Name}: нанесено фундаментов — {boreholes.Count - 1}.\n");
 
                         DialogResult choice = MessageBox.Show(
-                            $"Нанесено фундаментов: {boreholes.Count - 1}.\n\n" +
+                            skipped + $"\nНанесено фундаментов: {boreholes.Count - 1}.\n\n" +
                             "Да — следующий фундамент в этом разрезе.\n" +
                             "Нет — выбрать высотную шкалу другого разреза.\n" +
                             "Отмена — завершить.\n\nDWG не сохраняется автоматически.",
