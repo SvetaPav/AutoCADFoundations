@@ -172,15 +172,20 @@ namespace AutoCADFoundations
                     cap.ScaleFactors = new Scale3d(capScale, capScale, capScale);
                     cap.RecordGraphicsModified(true);
 
-                    pileId = _template.CloneTo(_template.Source("Свая"), modelSpace.ObjectId);
-                    created.Add(pileId);
-                    var pile = (BlockReference)transaction.GetObject(pileId, OpenMode.ForWrite);
-                    pile.Position = new Point3d(left, scale.Y(data.PileTop), 0);
-                    pile.Layer = FoundationLayers.Pile;
-                    SetDynamic(pile, "Длина", scale.Height(data.PileTop, data.PileBottom));
-                    SetDynamic(pile, "Диаметр(Ширина)", data.PileSize);
-                    SetDynamic(pile, "Расстояние1", width);
-                    pile.RecordGraphicsModified(true);
+                    if (data.DrawPiles)
+                    {
+                        pileId = _template.CloneTo(_template.Source("Свая"), modelSpace.ObjectId);
+                        created.Add(pileId);
+                        var pile = (BlockReference)transaction.GetObject(pileId, OpenMode.ForWrite);
+                        pile.Position = new Point3d(left, scale.Y(data.PileTop), 0);
+                        pile.Layer = FoundationLayers.Pile;
+                        double pileScale = scale.UnitsPerMetre / 1000.0;
+                        SetDynamic(pile, "Длина", scale.Height(data.PileTop, data.PileBottom) / pileScale);
+                        SetDynamic(pile, "Диаметр(Ширина)", data.PileSize);
+                        SetDynamic(pile, "Расстояние1", width / pileScale);
+                        pile.ScaleFactors = new Scale3d(pileScale, pileScale, pileScale);
+                        pile.RecordGraphicsModified(true);
+                    }
                     transaction.Commit();
                 }
 
@@ -190,11 +195,14 @@ namespace AutoCADFoundations
                 {
                     var modelSpace = (BlockTableRecord)transaction.GetObject(
                         _document.Database.CurrentSpaceId, OpenMode.ForWrite);
-                    var pile = (BlockReference)transaction.GetObject(pileId, OpenMode.ForWrite);
-                    GetGeometryBounds(transaction, pile, out double minX, out double maxX);
-                    double pileX = left + (width - (maxX - minX)) / 2.0 - minX;
-                    pile.Position = new Point3d(pileX, scale.Y(data.PileTop), 0);
-                    pile.RecordGraphicsModified(true);
+                    if (data.DrawPiles)
+                    {
+                        var pile = (BlockReference)transaction.GetObject(pileId, OpenMode.ForWrite);
+                        GetGeometryBounds(pile, out double minX, out double maxX);
+                        double pileX = pile.Position.X + left + (width - (maxX - minX)) / 2.0 - minX;
+                        pile.Position = new Point3d(pileX, scale.Y(data.PileTop), 0);
+                        pile.RecordGraphicsModified(true);
+                    }
                     AddAnnotations(transaction, modelSpace, data, left, right, scale, created);
                     transaction.Commit();
                 }
@@ -230,16 +238,26 @@ namespace AutoCADFoundations
             throw new InvalidOperationException($"У блока {block.Name} нет параметра «{propertyName}».");
         }
 
-        private static void GetGeometryBounds(Transaction transaction, BlockReference block, out double minX, out double maxX)
+        private static void GetGeometryBounds(BlockReference block, out double minX, out double maxX)
         {
-            var dynamicBlock = (BlockTableRecord)transaction.GetObject(block.BlockTableRecord, OpenMode.ForRead);
+            var exploded = new DBObjectCollection();
+            block.Explode(exploded);
             var xs = new List<double>();
-            foreach (ObjectId id in dynamicBlock)
+            try
             {
-                if (!(transaction.GetObject(id, OpenMode.ForRead) is Polyline polyline))
-                    continue;
-                for (int index = 0; index < polyline.NumberOfVertices; index++)
-                    xs.Add(polyline.GetPoint3dAt(index).X);
+                foreach (Entity entity in exploded)
+                {
+                    if (!(entity is Polyline))
+                        continue;
+                    Extents3d bounds = entity.GeometricExtents;
+                    xs.Add(bounds.MinPoint.X);
+                    xs.Add(bounds.MaxPoint.X);
+                }
+            }
+            finally
+            {
+                foreach (DBObject entity in exploded)
+                    entity.Dispose();
             }
             if (xs.Count == 0)
                 throw new InvalidOperationException($"Не удалось прочитать геометрию блока {block.Name}.");
@@ -271,8 +289,11 @@ namespace AutoCADFoundations
 
             AddLevel(transaction, modelSpace, data.CapTop, capTopY, left, -1, height, capLayer, created);
             AddLevel(transaction, modelSpace, data.CapBottom, capBottomY, left, -1, height, capLayer, created);
-            AddLevel(transaction, modelSpace, data.PileTop, pileTopY, right, 1, height, FoundationLayers.Pile, created);
-            AddLevel(transaction, modelSpace, data.PileBottom, pileBottomY, right, 1, height, FoundationLayers.Pile, created);
+            if (data.DrawPiles)
+            {
+                AddLevel(transaction, modelSpace, data.PileTop, pileTopY, right, 1, height, FoundationLayers.Pile, created);
+                AddLevel(transaction, modelSpace, data.PileBottom, pileBottomY, right, 1, height, FoundationLayers.Pile, created);
+            }
         }
 
         private static void AddLevel(

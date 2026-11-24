@@ -194,6 +194,36 @@ namespace AutoCADFoundations
             return marks;
         }
 
+        public static List<SectionScale> ReadAll(IReadOnlyCollection<ScaleMark> marks)
+        {
+            if (marks.Count == 0)
+                throw new InvalidOperationException(
+                    "В чертеже не найдена поддерживаемая высотная шкала. Нужны блоки GXR_406/GXR_408 " +
+                    "либо числовые подписи на слое «Абсолютная отметка» с блоками 11/22.");
+
+            var scales = new List<SectionScale>();
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ScaleMark mark in marks)
+            {
+                SectionScale scale;
+                try
+                {
+                    scale = FromPoint(marks, new Point3d(mark.X, mark.Y, 0));
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+                string key = $"{scale.X:0.###}|{scale.MinimumY:0.###}|" +
+                             $"{scale.MaximumY:0.###}|{scale.MarksCount}";
+                if (keys.Add(key))
+                    scales.Add(scale);
+            }
+            if (scales.Count == 0)
+                throw new InvalidOperationException("Не удалось собрать высотные шкалы из найденных отметок.");
+            return scales;
+        }
+
         public static SectionScale FromPoint(IReadOnlyCollection<ScaleMark> marks, Point3d pickedPoint)
         {
             if (marks.Count == 0)

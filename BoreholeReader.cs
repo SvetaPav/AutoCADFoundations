@@ -27,6 +27,33 @@ namespace AutoCADFoundations
             public double Y { get; set; }
         }
 
+        public static List<SectionScale> DetectScales(
+            Database database,
+            IReadOnlyCollection<ScaleMark> marks,
+            string requestedNames)
+        {
+            List<string> requested = ParseRequestedNames(requestedNames);
+            var candidates = new List<KeyValuePair<SectionScale, int>>();
+            foreach (SectionScale scale in ScaleReader.ReadAll(marks))
+            {
+                List<Borehole> available = Read(database, marks, scale);
+                int matches = requested.Count(name => available.Any(borehole =>
+                    NamesMatch(borehole.NormalizedName, name)));
+                if (matches > 0)
+                    candidates.Add(new KeyValuePair<SectionScale, int>(scale, matches));
+            }
+            if (candidates.Count == 0)
+                throw new InvalidOperationException(
+                    "По указанным скважинам не найден разрез. Проверьте номера и подписи скважин.");
+
+            int bestMatches = candidates.Max(candidate => candidate.Value);
+            return candidates.Where(candidate => candidate.Value == bestMatches)
+                .Select(candidate => candidate.Key)
+                .OrderByDescending(scale => scale.MinimumY)
+                .ThenBy(scale => scale.X)
+                .ToList();
+        }
+
         public static List<Borehole> Select(
             Database database,
             IReadOnlyCollection<ScaleMark> marks,
@@ -40,15 +67,7 @@ namespace AutoCADFoundations
                     "В выбранном разрезе не найдены подписи скважин. " +
                     "Поддерживаются MText «Скв,…» и номера в блоках GXR_400.");
 
-            List<string> requested = Regex.Split(requestedNames ?? string.Empty, @"[,;\r\n]+")
-                .Select(value => NormalizeName(value))
-                .Where(value => value.Length > 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (requested.Count < 2)
-                throw new InvalidOperationException(
-                    "Введите не меньше двух разных скважин через запятую. " +
-                    "Ростверк строится между каждой соседней парой.");
+            List<string> requested = ParseRequestedNames(requestedNames);
 
             var selected = new List<Borehole>();
             missingNames = new List<string>();
@@ -183,6 +202,20 @@ namespace AutoCADFoundations
                 .Select(group => group.OrderByDescending(borehole => borehole.Y).First())
                 .OrderBy(borehole => borehole.X)
                 .ToList();
+        }
+
+        private static List<string> ParseRequestedNames(string requestedNames)
+        {
+            List<string> requested = Regex.Split(requestedNames ?? string.Empty, @"[,;\r\n]+")
+                .Select(value => NormalizeName(value))
+                .Where(value => value.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (requested.Count < 2)
+                throw new InvalidOperationException(
+                    "Введите не меньше двух разных скважин через запятую. " +
+                    "Ростверк строится между каждой соседней парой.");
+            return requested;
         }
 
         public static string NormalizeName(string value)

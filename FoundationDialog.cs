@@ -10,6 +10,7 @@ namespace AutoCADFoundations
         public double CapBottom { get; set; } = -1.2;
         public double CapThickness { get; set; } = 1.2;
         public double CapTop => CapBottom + CapThickness;
+        public bool DrawPiles { get; set; } = true;
         public double PileTop { get; set; } = 0.5;
         public double PileBottom { get; set; } = -9.5;
         public double PileSize { get; set; } = 300.0;
@@ -38,9 +39,9 @@ namespace AutoCADFoundations
                 throw new InvalidOperationException("Введите название секции.");
             if (CapThickness <= 0)
                 throw new InvalidOperationException("Толщина ростверка должна быть положительной.");
-            if (PileTop <= PileBottom)
+            if (DrawPiles && PileTop <= PileBottom)
                 throw new InvalidOperationException("Верх свай должен быть выше их низа.");
-            if (PileSize <= 0)
+            if (DrawPiles && PileSize <= 0)
                 throw new InvalidOperationException("Размер сваи должен быть положительным.");
             if (string.IsNullOrWhiteSpace(Boreholes))
                 throw new InvalidOperationException("Введите скважины через запятую.");
@@ -52,6 +53,7 @@ namespace AutoCADFoundations
         private readonly TextBox _name = new TextBox();
         private readonly TextBox _capBottom = new TextBox();
         private readonly TextBox _capThickness = new TextBox();
+        private readonly CheckBox _drawPiles = new CheckBox { AutoSize = true };
         private readonly TextBox _pileTop = new TextBox();
         private readonly TextBox _pileBottom = new TextBox();
         private readonly TextBox _pileSize = new TextBox();
@@ -69,11 +71,13 @@ namespace AutoCADFoundations
             MaximizeBox = false;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new System.Drawing.Size(500, 364);
+            ClientSize = new System.Drawing.Size(500, 400);
 
             _name.Text = data.Name;
             _capBottom.Text = TextValues.FormatLevel(data.CapBottom);
             _capThickness.Text = data.CapThickness.ToString("0.###", CultureInfo.InvariantCulture);
+            _drawPiles.Text = "Наносить сваи";
+            _drawPiles.Checked = data.DrawPiles;
             _pileTop.Text = TextValues.FormatLevel(data.PileTop);
             _pileBottom.Text = TextValues.FormatLevel(data.PileBottom);
             _pileSize.Text = data.PileSize.ToString("0.###", CultureInfo.InvariantCulture);
@@ -84,11 +88,11 @@ namespace AutoCADFoundations
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 ColumnCount = 2,
-                RowCount = 9
+                RowCount = 10
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 290));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int row = 0; row < 7; row++)
+            for (int row = 0; row < 8; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
@@ -96,10 +100,12 @@ namespace AutoCADFoundations
             AddRow(layout, 0, "Название секции", _name);
             AddRow(layout, 1, "Низ ростверка, м", _capBottom);
             AddRow(layout, 2, "Толщина ростверка, м", _capThickness);
-            AddRow(layout, 3, "Верх свай, м", _pileTop);
-            AddRow(layout, 4, "Низ свай, м", _pileBottom);
-            AddRow(layout, 5, "Размер сваи (ширина/диаметр), мм", _pileSize);
-            AddRow(layout, 6, "Скважины через запятую", _boreholes);
+            layout.Controls.Add(_drawPiles, 0, 3);
+            layout.SetColumnSpan(_drawPiles, 2);
+            AddRow(layout, 4, "Верх свай, м", _pileTop);
+            AddRow(layout, 5, "Низ свай, м", _pileBottom);
+            AddRow(layout, 6, "Размер сваи (ширина/диаметр), мм", _pileSize);
+            AddRow(layout, 7, "Скважины через запятую", _boreholes);
 
             var hint = new Label
             {
@@ -109,12 +115,13 @@ namespace AutoCADFoundations
                 Dock = DockStyle.Fill,
                 ForeColor = System.Drawing.Color.DimGray
             };
-            layout.Controls.Add(hint, 0, 7);
+            layout.Controls.Add(hint, 0, 8);
             layout.SetColumnSpan(hint, 2);
 
             var okButton = new Button { Text = "Нанести", DialogResult = DialogResult.None, Width = 100 };
             var cancelButton = new Button { Text = "Завершить", DialogResult = DialogResult.Cancel, Width = 100 };
             okButton.Click += Accept;
+            cancelButton.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             var buttons = new FlowLayoutPanel
             {
                 FlowDirection = FlowDirection.RightToLeft,
@@ -122,12 +129,21 @@ namespace AutoCADFoundations
             };
             buttons.Controls.Add(cancelButton);
             buttons.Controls.Add(okButton);
-            layout.Controls.Add(buttons, 0, 8);
+            layout.Controls.Add(buttons, 0, 9);
             layout.SetColumnSpan(buttons, 2);
             Controls.Add(layout);
             AcceptButton = okButton;
             CancelButton = cancelButton;
+            _drawPiles.CheckedChanged += delegate { UpdatePileFields(); };
+            UpdatePileFields();
             Shown += delegate { _capBottom.Focus(); _capBottom.SelectAll(); };
+        }
+
+        private void UpdatePileFields()
+        {
+            _pileTop.Enabled = _drawPiles.Checked;
+            _pileBottom.Enabled = _drawPiles.Checked;
+            _pileSize.Enabled = _drawPiles.Checked;
         }
 
         private static void AddRow(TableLayoutPanel layout, int row, string labelText, Control control)
@@ -154,11 +170,15 @@ namespace AutoCADFoundations
                     Name = _name.Text.Trim(),
                     CapBottom = TextValues.ParseLevel(_capBottom.Text),
                     CapThickness = TextValues.ParseLevel(_capThickness.Text),
-                    PileTop = TextValues.ParseLevel(_pileTop.Text),
-                    PileBottom = TextValues.ParseLevel(_pileBottom.Text),
-                    PileSize = TextValues.ParseLevel(_pileSize.Text),
+                    DrawPiles = _drawPiles.Checked,
                     Boreholes = _boreholes.Text.Trim()
                 };
+                if (data.DrawPiles)
+                {
+                    data.PileTop = TextValues.ParseLevel(_pileTop.Text);
+                    data.PileBottom = TextValues.ParseLevel(_pileBottom.Text);
+                    data.PileSize = TextValues.ParseLevel(_pileSize.Text);
+                }
                 data.Validate();
                 Data = data;
                 DialogResult = DialogResult.OK;
