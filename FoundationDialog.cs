@@ -9,6 +9,7 @@ namespace AutoCADFoundations
         public string Name { get; set; } = "С1";
         public double CapBottom { get; set; } = -1.2;
         public double CapThickness { get; set; } = 1.2;
+        public double PreparationThickness { get; set; } = 0.2;
         public double CapTop => CapBottom + CapThickness;
         public bool DrawPiles { get; set; } = true;
         public double PileTop { get; set; } = 0.5;
@@ -39,6 +40,8 @@ namespace AutoCADFoundations
                 throw new InvalidOperationException("Введите название секции.");
             if (CapThickness <= 0)
                 throw new InvalidOperationException("Толщина ростверка должна быть положительной.");
+            if (PreparationThickness <= 0)
+                throw new InvalidOperationException("Толщина подготовки должна быть положительной.");
             if (DrawPiles && PileTop <= PileBottom)
                 throw new InvalidOperationException("Верх свай должен быть выше их низа.");
             if (DrawPiles && PileSize <= 0)
@@ -53,6 +56,7 @@ namespace AutoCADFoundations
         private readonly TextBox _name = new TextBox();
         private readonly TextBox _capBottom = new TextBox();
         private readonly TextBox _capThickness = new TextBox();
+        private readonly TextBox _preparationThickness = new TextBox();
         private readonly CheckBox _drawPiles = new CheckBox { AutoSize = true };
         private readonly TextBox _pileTop = new TextBox();
         private readonly TextBox _pileBottom = new TextBox();
@@ -71,11 +75,12 @@ namespace AutoCADFoundations
             MaximizeBox = false;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new System.Drawing.Size(500, 400);
+            ClientSize = new System.Drawing.Size(500, 436);
 
             _name.Text = data.Name;
             _capBottom.Text = TextValues.FormatLevel(data.CapBottom);
             _capThickness.Text = data.CapThickness.ToString("0.###", CultureInfo.InvariantCulture);
+            _preparationThickness.Text = data.PreparationThickness.ToString("0.###", CultureInfo.InvariantCulture);
             _drawPiles.Text = "Наносить сваи";
             _drawPiles.Checked = data.DrawPiles;
             _pileTop.Text = TextValues.FormatLevel(data.PileTop);
@@ -88,11 +93,11 @@ namespace AutoCADFoundations
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 ColumnCount = 2,
-                RowCount = 10
+                RowCount = 11
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 290));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int row = 0; row < 8; row++)
+            for (int row = 0; row < 9; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
@@ -100,12 +105,13 @@ namespace AutoCADFoundations
             AddRow(layout, 0, "Название секции", _name);
             AddRow(layout, 1, "Низ ростверка, м", _capBottom);
             AddRow(layout, 2, "Толщина ростверка, м", _capThickness);
-            layout.Controls.Add(_drawPiles, 0, 3);
+            AddRow(layout, 3, "Толщина подготовки, м", _preparationThickness);
+            layout.Controls.Add(_drawPiles, 0, 4);
             layout.SetColumnSpan(_drawPiles, 2);
-            AddRow(layout, 4, "Верх свай, м", _pileTop);
-            AddRow(layout, 5, "Низ свай, м", _pileBottom);
-            AddRow(layout, 6, "Размер сваи (ширина/диаметр), мм", _pileSize);
-            AddRow(layout, 7, "Скважины через запятую", _boreholes);
+            AddRow(layout, 5, "Верх свай, м", _pileTop);
+            AddRow(layout, 6, "Низ свай, м", _pileBottom);
+            AddRow(layout, 7, "Размер сваи (ширина/диаметр), мм", _pileSize);
+            AddRow(layout, 8, "Скважины через запятую", _boreholes);
 
             var hint = new Label
             {
@@ -115,7 +121,7 @@ namespace AutoCADFoundations
                 Dock = DockStyle.Fill,
                 ForeColor = System.Drawing.Color.DimGray
             };
-            layout.Controls.Add(hint, 0, 8);
+            layout.Controls.Add(hint, 0, 9);
             layout.SetColumnSpan(hint, 2);
 
             var okButton = new Button { Text = "Нанести", DialogResult = DialogResult.None, Width = 100 };
@@ -129,7 +135,7 @@ namespace AutoCADFoundations
             };
             buttons.Controls.Add(cancelButton);
             buttons.Controls.Add(okButton);
-            layout.Controls.Add(buttons, 0, 9);
+            layout.Controls.Add(buttons, 0, 10);
             layout.SetColumnSpan(buttons, 2);
             Controls.Add(layout);
             AcceptButton = okButton;
@@ -170,6 +176,7 @@ namespace AutoCADFoundations
                     Name = _name.Text.Trim(),
                     CapBottom = TextValues.ParseLevel(_capBottom.Text),
                     CapThickness = TextValues.ParseLevel(_capThickness.Text),
+                    PreparationThickness = TextValues.ParseLevel(_preparationThickness.Text),
                     DrawPiles = _drawPiles.Checked,
                     Boreholes = _boreholes.Text.Trim()
                 };

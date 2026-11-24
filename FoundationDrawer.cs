@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -44,6 +45,7 @@ namespace AutoCADFoundations
     {
         private readonly Database _database;
         private readonly Dictionary<string, ObjectId> _sources = new Dictionary<string, ObjectId>();
+        private ObjectId _capDefinition;
 
         private TemplateBlocks(Database database)
         {
@@ -94,7 +96,10 @@ namespace AutoCADFoundations
                     foreach (KeyValuePair<string, string> pair in FoundationLayers.Caps)
                     {
                         if (effectiveName == "Ростверк" && block.Layer == pair.Value && !_sources.ContainsKey(pair.Key))
+                        {
                             _sources.Add(pair.Key, id);
+                            _capDefinition = blockTable[effectiveName];
+                        }
                     }
                 }
                 transaction.Commit();
@@ -119,6 +124,56 @@ namespace AutoCADFoundations
             return _sources[kind];
         }
 
+        public ObjectId CloneCapDefinition(
+            Transaction targetTransaction,
+            Database targetDatabase,
+            double preparationMillimetres)
+        {
+            string suffix = preparationMillimetres.ToString("0.###", CultureInfo.InvariantCulture).Replace('.', '_');
+            string name = "Ростверк_Подготовка_" + suffix;
+            var targetTable = (BlockTable)targetTransaction.GetObject(targetDatabase.BlockTableId, OpenMode.ForRead);
+            if (targetTable.Has(name))
+                return targetTable[name];
+
+            var ids = new ObjectIdCollection { _capDefinition };
+            ObjectId clonedId;
+            using (var mapping = new IdMapping())
+            {
+                _database.WblockCloneObjects(
+                    ids, targetDatabase.BlockTableId, mapping, DuplicateRecordCloning.MangleName, false);
+                clonedId = mapping[_capDefinition].Value;
+            }
+
+            var definition = (BlockTableRecord)targetTransaction.GetObject(clonedId, OpenMode.ForWrite);
+            definition.Name = name;
+            bool preparationFound = false;
+            foreach (ObjectId id in definition)
+            {
+                var polyline = targetTransaction.GetObject(id, OpenMode.ForRead) as Polyline;
+                if (polyline == null || polyline.NumberOfVertices != 4)
+                    continue;
+                double minY = Enumerable.Range(0, polyline.NumberOfVertices)
+                    .Min(index => polyline.GetPoint2dAt(index).Y);
+                double maxY = Enumerable.Range(0, polyline.NumberOfVertices)
+                    .Max(index => polyline.GetPoint2dAt(index).Y);
+                if (Math.Abs(minY + 240.0) > 0.001 || Math.Abs(maxY) > 0.001)
+                    continue;
+
+                polyline.UpgradeOpen();
+                for (int index = 0; index < polyline.NumberOfVertices; index++)
+                {
+                    Point2d point = polyline.GetPoint2dAt(index);
+                    if (Math.Abs(point.Y - minY) < 0.001)
+                        polyline.SetPointAt(index, new Point2d(point.X, -preparationMillimetres));
+                }
+                preparationFound = true;
+                break;
+            }
+            if (!preparationFound)
+                throw new InvalidOperationException("В блоке ростверка не найден контур подготовки.");
+            return clonedId;
+        }
+
         public void Dispose()
         {
             _database.Dispose();
@@ -129,7 +184,7 @@ namespace AutoCADFoundations
     {
         private readonly Document _document;
         private readonly TemplateBlocks _template;
-        private const double CapThicknessParameter = 100.0;
+        private readonly Dictionary<double, ObjectId> _capDefinitions = new Dictionary<double, ObjectId>();
 
         public FoundationDrawer(Document document, TemplateBlocks template)
         {
@@ -160,15 +215,25 @@ namespace AutoCADFoundations
 
                     string capLayer = FoundationLayers.CapLayer(data.Name);
                     EnsureLayer(transaction, _document.Database, capLayer);
-                    ObjectId capId = _template.CloneTo(_template.Source(data.TemplateKind), modelSpace.ObjectId);
-                    created.Add(capId);
-                    var cap = (BlockReference)transaction.GetObject(capId, OpenMode.ForWrite);
-                    cap.Position = new Point3d(left, scale.Y(data.CapBottom), 0);
-                    cap.Layer = capLayer;
+                    double preparationMillimetres = Math.Round(data.PreparationThickness * 1000.0, 3);
+                    if (!_capDefinitions.TryGetValue(preparationMillimetres, out ObjectId capDefinitionId))
+                    {
+                        capDefinitionId = _template.CloneCapDefinition(
+                            transaction, _document.Database, preparationMillimetres);
+                        _capDefinitions.Add(preparationMillimetres, capDefinitionId);
+                    }
+                    var cap = new BlockReference(
+                        new Point3d(left, scale.Y(data.CapBottom), 0), capDefinitionId)
+                    {
+                        Layer = capLayer
+                    };
+                    modelSpace.AppendEntity(cap);
+                    transaction.AddNewlyCreatedDBObject(cap, true);
+                    created.Add(cap.ObjectId);
                     double capThickness = scale.Height(data.CapTop, data.CapBottom);
-                    double capScale = capThickness / CapThicknessParameter;
+                    double capScale = scale.UnitsPerMetre / 1000.0;
                     SetDynamic(cap, "Длина", width / capScale);
-                    SetDynamic(cap, "Толщина", CapThicknessParameter);
+                    SetDynamic(cap, "Толщина", capThickness / capScale);
                     cap.ScaleFactors = new Scale3d(capScale, capScale, capScale);
                     cap.RecordGraphicsModified(true);
 
