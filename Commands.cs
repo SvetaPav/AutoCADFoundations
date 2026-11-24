@@ -67,18 +67,18 @@ namespace AutoCADFoundations
                             data = dialog.Data;
                         }
 
-                        Point3d? left = GetPoint(editor, "\nУкажите левую границу ростверка: ", null);
-                        if (!left.HasValue)
-                            return;
-                        Point3d? right = GetPoint(editor, "\nУкажите правую границу ростверка: ", left.Value);
-                        if (!right.HasValue)
-                            return;
-
-                        drawer.Draw(data, left.Value.X, right.Value.X, scale);
+                        List<Borehole> boreholes = BoreholeReader.Select(
+                            document.Database, marks, scale, data.Boreholes);
+                        for (int index = 1; index < boreholes.Count; index++)
+                        {
+                            drawer.Draw(data, boreholes[index - 1].X, boreholes[index].X, scale);
+                        }
                         previous = data;
-                        editor.WriteMessage($"\nФундамент {data.Name} нанесён.\n");
+                        editor.WriteMessage(
+                            $"\nСекция {data.Name}: нанесено фундаментов — {boreholes.Count - 1}.\n");
 
                         DialogResult choice = MessageBox.Show(
+                            $"Нанесено фундаментов: {boreholes.Count - 1}.\n\n" +
                             "Да — следующий фундамент в этом разрезе.\n" +
                             "Нет — выбрать высотную шкалу другого разреза.\n" +
                             "Отмена — завершить.\n\nDWG не сохраняется автоматически.",

@@ -41,6 +41,9 @@ namespace AutoCADFoundations
         public double OriginY { get; private set; }
         public double OriginLevel { get; private set; }
         public double UnitsPerMetre { get; private set; }
+        public double X { get; private set; }
+        public double MinimumY { get; private set; }
+        public double MaximumY { get; private set; }
         public double MinimumLevel { get; private set; }
         public double MaximumLevel { get; private set; }
         public double MaxError { get; private set; }
@@ -82,6 +85,9 @@ namespace AutoCADFoundations
                 OriginY = meanY,
                 OriginLevel = meanLevel,
                 UnitsPerMetre = unitsPerMetre,
+                X = marks.Average(mark => mark.X),
+                MinimumY = marks.Min(mark => mark.Y),
+                MaximumY = marks.Max(mark => mark.Y),
                 MinimumLevel = marks.Min(mark => mark.Level),
                 MaximumLevel = marks.Max(mark => mark.Level),
                 MaxError = maxError,

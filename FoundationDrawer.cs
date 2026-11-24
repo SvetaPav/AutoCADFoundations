@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -17,6 +18,15 @@ namespace AutoCADFoundations
             { "С2", "КР_Ростверки_С2" },
             { "ДОО", "КР_Ростверки_ДОО" }
         };
+
+        public static string CapLayer(string sectionName)
+        {
+            string sanitized = Regex.Replace(sectionName.Trim(), @"[.<>/\\"":;?*|,=`\s]", "_");
+            sanitized = Regex.Replace(sanitized, "_+", "_").Trim('_');
+            if (sanitized.Length == 0)
+                throw new InvalidOperationException("Название секции не подходит для создания слоя.");
+            return "КР_Ростверки_" + sanitized;
+        }
     }
 
     internal static class BlockReferenceNames
@@ -119,6 +129,7 @@ namespace AutoCADFoundations
     {
         private readonly Document _document;
         private readonly TemplateBlocks _template;
+        private const double CapThicknessParameter = 100.0;
 
         public FoundationDrawer(Document document, TemplateBlocks template)
         {
@@ -147,13 +158,18 @@ namespace AutoCADFoundations
                     var modelSpace = (BlockTableRecord)transaction.GetObject(
                         _document.Database.CurrentSpaceId, OpenMode.ForWrite);
 
-                    ObjectId capId = _template.CloneTo(_template.Source(data.Kind), modelSpace.ObjectId);
+                    string capLayer = FoundationLayers.CapLayer(data.Name);
+                    EnsureLayer(transaction, _document.Database, capLayer);
+                    ObjectId capId = _template.CloneTo(_template.Source(data.TemplateKind), modelSpace.ObjectId);
                     created.Add(capId);
                     var cap = (BlockReference)transaction.GetObject(capId, OpenMode.ForWrite);
                     cap.Position = new Point3d(left, scale.Y(data.CapBottom), 0);
-                    cap.Layer = FoundationLayers.Caps[data.Kind];
-                    SetDynamic(cap, "Длина", width);
-                    SetDynamic(cap, "Толщина", scale.Height(data.CapTop, data.CapBottom));
+                    cap.Layer = capLayer;
+                    double capThickness = scale.Height(data.CapTop, data.CapBottom);
+                    double capScale = capThickness / CapThicknessParameter;
+                    SetDynamic(cap, "Длина", width / capScale);
+                    SetDynamic(cap, "Толщина", CapThicknessParameter);
+                    cap.ScaleFactors = new Scale3d(capScale, capScale, capScale);
                     cap.RecordGraphicsModified(true);
 
                     pileId = _template.CloneTo(_template.Source("Свая"), modelSpace.ObjectId);
@@ -189,6 +205,17 @@ namespace AutoCADFoundations
                 EraseCreated(created);
                 throw;
             }
+        }
+
+        private static void EnsureLayer(Transaction transaction, Database database, string name)
+        {
+            var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
+            if (layers.Has(name))
+                return;
+            layers.UpgradeOpen();
+            var layer = new LayerTableRecord { Name = name };
+            layers.Add(layer);
+            transaction.AddNewlyCreatedDBObject(layer, true);
         }
 
         private static void SetDynamic(BlockReference block, string propertyName, double value)
@@ -234,7 +261,7 @@ namespace AutoCADFoundations
             double capBottomY = scale.Y(data.CapBottom);
             double pileTopY = scale.Y(data.PileTop);
             double pileBottomY = scale.Y(data.PileBottom);
-            string capLayer = FoundationLayers.Caps[data.Kind];
+            string capLayer = FoundationLayers.CapLayer(data.Name);
             double center = (left + right) / 2.0;
 
             AddText(transaction, modelSpace, $"{data.Name} {TextValues.FormatLevel(data.CapTop)}м",

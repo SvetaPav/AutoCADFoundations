@@ -6,13 +6,26 @@ namespace AutoCADFoundations
 {
     internal sealed class FoundationData
     {
-        public string Kind { get; set; } = "С1";
         public string Name { get; set; } = "С1";
-        public double CapTop { get; set; }
         public double CapBottom { get; set; } = -1.2;
+        public double CapThickness { get; set; } = 1.2;
+        public double CapTop => CapBottom + CapThickness;
         public double PileTop { get; set; } = 0.5;
         public double PileBottom { get; set; } = -9.5;
         public double PileSize { get; set; } = 300.0;
+        public string Boreholes { get; set; } = string.Empty;
+
+        public string TemplateKind
+        {
+            get
+            {
+                if (Name.StartsWith("С2", StringComparison.OrdinalIgnoreCase))
+                    return "С2";
+                if (Name.StartsWith("ДОО", StringComparison.OrdinalIgnoreCase))
+                    return "ДОО";
+                return "С1";
+            }
+        }
 
         public FoundationData Clone()
         {
@@ -22,50 +35,49 @@ namespace AutoCADFoundations
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
-                throw new InvalidOperationException("Введите обозначение фундамента.");
-            if (CapTop <= CapBottom)
-                throw new InvalidOperationException("Верх ростверка должен быть выше его низа.");
+                throw new InvalidOperationException("Введите название секции.");
+            if (CapThickness <= 0)
+                throw new InvalidOperationException("Толщина ростверка должна быть положительной.");
             if (PileTop <= PileBottom)
                 throw new InvalidOperationException("Верх свай должен быть выше их низа.");
             if (PileSize <= 0)
                 throw new InvalidOperationException("Размер сваи должен быть положительным.");
+            if (string.IsNullOrWhiteSpace(Boreholes))
+                throw new InvalidOperationException("Введите скважины через запятую.");
         }
     }
 
     internal sealed class FoundationDialog : Form
     {
-        private readonly ComboBox _kind = new ComboBox();
         private readonly TextBox _name = new TextBox();
-        private readonly TextBox _capTop = new TextBox();
         private readonly TextBox _capBottom = new TextBox();
+        private readonly TextBox _capThickness = new TextBox();
         private readonly TextBox _pileTop = new TextBox();
         private readonly TextBox _pileBottom = new TextBox();
         private readonly TextBox _pileSize = new TextBox();
+        private readonly TextBox _boreholes = new TextBox();
 
         public FoundationData Data { get; private set; }
 
         public FoundationDialog(FoundationData previous)
         {
             FoundationData data = previous?.Clone() ?? new FoundationData();
-            Text = "Фундамент на инженерно-геологическом разрезе";
+            Text = "Фундаменты на инженерно-геологическом разрезе";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new System.Drawing.Size(470, 370);
+            ClientSize = new System.Drawing.Size(500, 400);
 
-            _kind.DropDownStyle = ComboBoxStyle.DropDownList;
-            _kind.Items.AddRange(new object[] { "С1", "С2", "ДОО" });
-            _kind.SelectedItem = data.Kind;
-            _kind.SelectedIndexChanged += delegate { _name.Text = _kind.Text; };
             _name.Text = data.Name;
-            _capTop.Text = TextValues.FormatLevel(data.CapTop);
             _capBottom.Text = TextValues.FormatLevel(data.CapBottom);
+            _capThickness.Text = data.CapThickness.ToString("0.###", CultureInfo.InvariantCulture);
             _pileTop.Text = TextValues.FormatLevel(data.PileTop);
             _pileBottom.Text = TextValues.FormatLevel(data.PileBottom);
             _pileSize.Text = data.PileSize.ToString("0.###", CultureInfo.InvariantCulture);
+            _boreholes.Text = data.Boreholes;
 
             var layout = new TableLayoutPanel
             {
@@ -74,20 +86,21 @@ namespace AutoCADFoundations
                 ColumnCount = 2,
                 RowCount = 9
             };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 290));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-            AddRow(layout, 0, "Тип / слой", _kind);
-            AddRow(layout, 1, "Обозначение", _name);
-            AddRow(layout, 2, "Верх ростверка, м", _capTop);
-            AddRow(layout, 3, "Низ ростверка, м", _capBottom);
-            AddRow(layout, 4, "Верх свай, м", _pileTop);
-            AddRow(layout, 5, "Низ свай, м", _pileBottom);
-            AddRow(layout, 6, "Размер сваи (ширина/диаметр), мм", _pileSize);
+            AddRow(layout, 0, "Название секции", _name);
+            AddRow(layout, 1, "Низ ростверка, м", _capBottom);
+            AddRow(layout, 2, "Толщина ростверка, м", _capThickness);
+            AddRow(layout, 3, "Верх свай, м", _pileTop);
+            AddRow(layout, 4, "Низ свай, м", _pileBottom);
+            AddRow(layout, 5, "Размер сваи (ширина/диаметр), мм", _pileSize);
+            AddRow(layout, 6, "Скважины через запятую", _boreholes);
 
             var hint = new Label
             {
-                Text = "После «Нанести» укажите в AutoCAD левую и правую границы ростверка.",
+                Text = "Пример: 6, 4, 21, 1 или ТСЗ-6, ТСЗ-4, ТСЗ-21.\r\n" +
+                       "Ростверки строятся между соседними скважинами слева направо.",
                 AutoSize = false,
                 Dock = DockStyle.Fill,
                 ForeColor = System.Drawing.Color.DimGray
@@ -110,7 +123,7 @@ namespace AutoCADFoundations
             Controls.Add(layout);
             AcceptButton = okButton;
             CancelButton = cancelButton;
-            Shown += delegate { _capTop.Focus(); _capTop.SelectAll(); };
+            Shown += delegate { _capBottom.Focus(); _capBottom.SelectAll(); };
         }
 
         private static void AddRow(TableLayoutPanel layout, int row, string labelText, Control control)
@@ -134,13 +147,13 @@ namespace AutoCADFoundations
             {
                 var data = new FoundationData
                 {
-                    Kind = _kind.Text,
                     Name = _name.Text.Trim(),
-                    CapTop = TextValues.ParseLevel(_capTop.Text),
                     CapBottom = TextValues.ParseLevel(_capBottom.Text),
+                    CapThickness = TextValues.ParseLevel(_capThickness.Text),
                     PileTop = TextValues.ParseLevel(_pileTop.Text),
                     PileBottom = TextValues.ParseLevel(_pileBottom.Text),
-                    PileSize = TextValues.ParseLevel(_pileSize.Text)
+                    PileSize = TextValues.ParseLevel(_pileSize.Text),
+                    Boreholes = _boreholes.Text.Trim()
                 };
                 data.Validate();
                 Data = data;

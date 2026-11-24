@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Autodesk.AutoCAD.DatabaseServices;
+
+namespace AutoCADFoundations
+{
+    internal sealed class Borehole
+    {
+        public string Name { get; set; }
+        public double X { get; set; }
+        public double Y { get; set; }
+        public string NormalizedName => BoreholeReader.NormalizeName(Name);
+    }
+
+    internal static class BoreholeReader
+    {
+        private static readonly Regex LabelRegex = new Regex(
+            @"скв(?:ажина)?\s*[.,:]?\s*([A-ZА-Я0-9]+(?:-[A-ZА-Я0-9]+)*)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private sealed class GxrLabel
+        {
+            public string Value { get; set; }
+            public double X { get; set; }
+            public double Y { get; set; }
+        }
+
+        public static List<Borehole> Select(
+            Database database,
+            IReadOnlyCollection<ScaleMark> marks,
+            SectionScale scale,
+            string requestedNames)
+        {
+            List<Borehole> available = Read(database, marks, scale);
+            if (available.Count == 0)
+                throw new InvalidOperationException(
+                    "В выбранном разрезе не найдены подписи скважин. " +
+                    "Поддерживаются MText «Скв,…» и номера в блоках GXR_400.");
+
+            List<string> requested = Regex.Split(requestedNames ?? string.Empty, @"[,;\r\n]+")
+                .Select(value => NormalizeName(value))
+                .Where(value => value.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (requested.Count < 2)
+                throw new InvalidOperationException(
+                    "Введите не меньше двух разных скважин через запятую. " +
+                    "Ростверк строится между каждой соседней парой.");
+
+            var selected = new List<Borehole>();
+            foreach (string name in requested)
+            {
+                List<Borehole> matches = available.Where(borehole =>
+                    NamesMatch(borehole.NormalizedName, name)).ToList();
+                if (matches.Count == 0)
+                {
+                    string names = string.Join(", ", available.OrderBy(borehole => borehole.X)
+                        .Select(borehole => borehole.Name));
+                    throw new InvalidOperationException(
+                        $"Скважина «{name}» не найдена в выбранном разрезе. Доступны: {names}.");
+                }
+                if (matches.Count > 1)
+                    throw new InvalidOperationException(
+                        $"Скважина «{name}» встречается в выбранном разрезе несколько раз. Уточните разрез.");
+                selected.Add(matches[0]);
+            }
+
+            selected = selected.OrderBy(borehole => borehole.X).ToList();
+            for (int index = 1; index < selected.Count; index++)
+            {
+                if (Math.Abs(selected[index].X - selected[index - 1].X) < 1e-9)
+                    throw new InvalidOperationException("У выбранных скважин совпадают координаты осей.");
+            }
+            return selected;
+        }
+
+        public static List<Borehole> Read(
+            Database database,
+            IReadOnlyCollection<ScaleMark> marks,
+            SectionScale scale)
+        {
+            double verticalMargin = Math.Max(
+                (scale.MaximumY - scale.MinimumY) * 0.1,
+                scale.UnitsPerMetre * 2.0);
+            double minimumY = scale.MinimumY - verticalMargin;
+            double maximumY = scale.MaximumY + verticalMargin;
+            double nextScaleX = marks
+                .Where(mark => mark.X > scale.X + 1.0 && mark.Y >= minimumY && mark.Y <= maximumY)
+                .Select(mark => mark.X)
+                .OrderBy(x => x)
+                .DefaultIfEmpty(double.PositiveInfinity)
+                .First();
+
+            var boreholes = new List<Borehole>();
+            var gxrLabels = new List<GxrLabel>();
+            var gxrAxes = new List<double>();
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+                var modelSpace = (BlockTableRecord)transaction.GetObject(
+                    blockTable[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+
+                foreach (ObjectId id in modelSpace)
+                {
+                    DBObject item = transaction.GetObject(id, OpenMode.ForRead);
+                    if (item is MText mtext)
+                    {
+                        AddLabel(boreholes, mtext.Contents, mtext.Location.X, mtext.Location.Y,
+                            scale.X, nextScaleX, minimumY, maximumY);
+                        continue;
+                    }
+                    if (item is DBText dbText)
+                    {
+                        AddLabel(boreholes, dbText.TextString, dbText.Position.X, dbText.Position.Y,
+                            scale.X, nextScaleX, minimumY, maximumY);
+                        continue;
+                    }
+                    if (!(item is BlockReference block))
+                        continue;
+                    string blockName = BlockReferenceNames.Effective(transaction, block);
+                    if (blockName == "GXR_410")
+                    {
+                        if (block.Position.X > scale.X + 1.0 && block.Position.X < nextScaleX - 1.0 &&
+                            block.Position.Y >= minimumY && block.Position.Y <= maximumY)
+                            gxrAxes.Add(block.Position.X);
+                        continue;
+                    }
+                    if (blockName != "GXR_400")
+                        continue;
+
+                    foreach (ObjectId attributeId in block.AttributeCollection)
+                    {
+                        if (!(transaction.GetObject(attributeId, OpenMode.ForRead) is AttributeReference attribute))
+                            continue;
+                        double axisX = block.Position.X - 2.0 * block.ScaleFactors.X;
+                        if (axisX <= scale.X + 1.0 || axisX >= nextScaleX - 1.0 ||
+                            block.Position.Y < minimumY || block.Position.Y > maximumY)
+                            break;
+                        gxrLabels.Add(new GxrLabel
+                        {
+                            Value = attribute.TextString,
+                            X = axisX,
+                            Y = block.Position.Y
+                        });
+                        break;
+                    }
+                }
+                transaction.Commit();
+            }
+
+            foreach (var group in gxrLabels
+                .Select(label => new
+                {
+                    Label = label,
+                    Axis = gxrAxes.OrderBy(axis => Math.Abs(axis - label.X)).FirstOrDefault()
+                })
+                .Where(item => gxrAxes.Count > 0 && Math.Abs(item.Axis - item.Label.X) <= 0.5)
+                .GroupBy(item => Math.Round(item.Axis, 3)))
+            {
+                GxrLabel label = group.OrderByDescending(item => item.Label.Y).First().Label;
+                string name = NormalizeName(label.Value);
+                if (name.Length == 0 || label.X <= scale.X + 1.0 || label.X >= nextScaleX - 1.0 ||
+                    label.Y < minimumY || label.Y > maximumY)
+                    continue;
+                boreholes.Add(new Borehole { Name = name, X = label.X, Y = label.Y });
+            }
+
+            return boreholes
+                .GroupBy(borehole => borehole.NormalizedName + "|" + Math.Round(borehole.X, 3),
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.OrderByDescending(borehole => borehole.Y).First())
+                .OrderBy(borehole => borehole.X)
+                .ToList();
+        }
+
+        public static string NormalizeName(string value)
+        {
+            string name = (value ?? string.Empty).Trim();
+            Match match = LabelRegex.Match(name);
+            if (match.Success)
+                name = match.Groups[1].Value;
+            else
+                name = Regex.Replace(name, @"^скв(?:ажина)?\s*[.,:]?\s*",
+                    string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            return Regex.Replace(name, @"\s+", string.Empty).ToUpperInvariant();
+        }
+
+        private static void AddLabel(
+            ICollection<Borehole> boreholes,
+            string contents,
+            double x,
+            double y,
+            double scaleX,
+            double nextScaleX,
+            double minimumY,
+            double maximumY)
+        {
+            Match match = LabelRegex.Match(contents ?? string.Empty);
+            if (!match.Success || x <= scaleX + 1.0 || x >= nextScaleX - 1.0 ||
+                y < minimumY || y > maximumY)
+                return;
+            boreholes.Add(new Borehole { Name = match.Groups[1].Value, X = x, Y = y });
+        }
+
+        private static bool NamesMatch(string available, string requested)
+        {
+            if (available.Equals(requested, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return ShortName(available).Equals(requested, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string ShortName(string name)
+        {
+            int separator = name.LastIndexOf('-');
+            return separator >= 0 && separator + 1 < name.Length ? name.Substring(separator + 1) : name;
+        }
+    }
+}
