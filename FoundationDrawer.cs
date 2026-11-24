@@ -14,7 +14,19 @@ namespace AutoCADFoundations
     internal static class FoundationLayers
     {
         public const string Pile = "КР_Сваи_21";
-        public static readonly Color CapColor = Color.FromRgb(0, 176, 80);
+        public static readonly IReadOnlyList<Color> CapColors = new[]
+        {
+            Color.FromRgb(0, 176, 80),
+            Color.FromRgb(0, 174, 239),
+            Color.FromRgb(236, 0, 140),
+            Color.FromRgb(247, 148, 29),
+            Color.FromRgb(84, 90, 200),
+            Color.FromRgb(255, 205, 0),
+            Color.FromRgb(237, 28, 36),
+            Color.FromRgb(146, 39, 143),
+            Color.FromRgb(0, 150, 136),
+            Color.FromRgb(255, 105, 180)
+        };
         public static readonly IReadOnlyDictionary<string, string> Caps = new Dictionary<string, string>
         {
             { "С1", "КР_Ростверки_С1" },
@@ -291,14 +303,46 @@ namespace AutoCADFoundations
                 if (existing.Color.ColorIndex == 7)
                 {
                     existing.UpgradeOpen();
-                    existing.Color = FoundationLayers.CapColor;
+                    existing.Color = AvailableCapColor(transaction, layers);
                 }
                 return;
             }
             layers.UpgradeOpen();
-            var layer = new LayerTableRecord { Name = name, Color = FoundationLayers.CapColor };
+            var layer = new LayerTableRecord { Name = name, Color = AvailableCapColor(transaction, layers) };
             layers.Add(layer);
             transaction.AddNewlyCreatedDBObject(layer, true);
+        }
+
+        private static Color AvailableCapColor(Transaction transaction, LayerTable layers)
+        {
+            var usedColors = new HashSet<int>();
+            foreach (ObjectId id in layers)
+            {
+                var layer = (LayerTableRecord)transaction.GetObject(id, OpenMode.ForRead);
+                if (layer.Name.StartsWith("КР_Ростверки_", StringComparison.OrdinalIgnoreCase) &&
+                    layer.Color.ColorIndex != 7)
+                    usedColors.Add(ColorKey(layer.Color));
+            }
+
+            Color available = FoundationLayers.CapColors.FirstOrDefault(
+                color => !usedColors.Contains(ColorKey(color)));
+            if (available != null)
+                return available;
+
+            for (int index = usedColors.Count; ; index++)
+            {
+                var color = Color.FromRgb(
+                    (byte)(53 + 67 * index),
+                    (byte)(97 + 97 * index),
+                    (byte)(139 + 137 * index));
+                if (usedColors.Add(ColorKey(color)))
+                    return color;
+            }
+        }
+
+        private static int ColorKey(Color color)
+        {
+            return (color.Red << 16) | (color.Green << 8) | color.Blue;
         }
 
         private static void SetDynamic(BlockReference block, string propertyName, double value)
