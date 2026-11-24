@@ -69,7 +69,7 @@ namespace AutoCADFoundations
             MaximizeBox = false;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new System.Drawing.Size(500, 400);
+            ClientSize = new System.Drawing.Size(500, 364);
 
             _name.Text = data.Name;
             _capBottom.Text = TextValues.FormatLevel(data.CapBottom);
@@ -88,6 +88,10 @@ namespace AutoCADFoundations
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 290));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int row = 0; row < 7; row++)
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
             AddRow(layout, 0, "Название секции", _name);
             AddRow(layout, 1, "Низ ростверка, м", _capBottom);

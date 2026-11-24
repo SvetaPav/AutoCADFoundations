@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage
+  SchemaVersion="1.0"
+  AppVersion="1.0.0"
+  Name="AutoCAD Foundations"
+  Description="Нанесение свай и ростверков на инженерно-геологические разрезы"
+  Author="SvetaPav">
+  <Components>
+    <RuntimeRequirements
+      OS="Win64"
+      Platform="AutoCAD"
+      SeriesMin="R24.0"
+      SeriesMax="R24.0" />
+    <ComponentEntry
+      AppName="AutoCADFoundations"
+      AppDescription="Фундаменты на инженерно-геологических разрезах"
+      ModuleName="./Contents/AutoCADFoundations.dll"
+      LoadOnAutoCADStartup="True" />
+  </Components>
+</ApplicationPackage>
