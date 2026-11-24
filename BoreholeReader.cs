@@ -47,6 +47,15 @@ namespace AutoCADFoundations
                     "По указанным скважинам не найден разрез. Проверьте номера и подписи скважин.");
 
             int bestMatches = candidates.Max(candidate => candidate.Value);
+            if (bestMatches < 2)
+            {
+                string message = requested.Count == 2
+                    ? $"Не найден общий разрез для скважин {requested[0]} и {requested[1]}. " +
+                      "Они должны находиться на одном разрезе."
+                    : "Не найден разрез хотя бы с двумя из указанных скважин: " +
+                      string.Join(", ", requested) + ".";
+                throw new InvalidOperationException(message);
+            }
             return candidates.Where(candidate => candidate.Value == bestMatches)
                 .Select(candidate => candidate.Key)
                 .OrderByDescending(scale => scale.MinimumY)
