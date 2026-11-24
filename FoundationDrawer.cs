@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.Colors;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 
@@ -13,6 +14,7 @@ namespace AutoCADFoundations
     internal static class FoundationLayers
     {
         public const string Pile = "КР_Сваи_21";
+        public static readonly Color CapColor = Color.FromRgb(0, 176, 80);
         public static readonly IReadOnlyDictionary<string, string> Caps = new Dictionary<string, string>
         {
             { "С1", "КР_Ростверки_С1" },
@@ -284,9 +286,17 @@ namespace AutoCADFoundations
         {
             var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
             if (layers.Has(name))
+            {
+                var existing = (LayerTableRecord)transaction.GetObject(layers[name], OpenMode.ForRead);
+                if (existing.Color.ColorIndex == 7)
+                {
+                    existing.UpgradeOpen();
+                    existing.Color = FoundationLayers.CapColor;
+                }
                 return;
+            }
             layers.UpgradeOpen();
-            var layer = new LayerTableRecord { Name = name };
+            var layer = new LayerTableRecord { Name = name, Color = FoundationLayers.CapColor };
             layers.Add(layer);
             transaction.AddNewlyCreatedDBObject(layer, true);
         }
