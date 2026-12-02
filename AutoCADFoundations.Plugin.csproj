@@ -11,6 +11,9 @@
     <Description>Нанесение свай и ростверков на инженерно-геологические разрезы AutoCAD.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Tests/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="AcMgd">
       <HintPath>C:\Program Files\Autodesk\AutoCAD 2021\AcMgd.dll</HintPath>
       <Private>false</Private>
