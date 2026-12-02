@@ -23,12 +23,7 @@
 
 ### Вариант 1. Готовый пакет
 
-1. Получите папку `AutoCADFoundations.bundle` у коллеги. Её можно скопировать с компьютера, где плагин уже установлен, из каталога:
-
-   ```text
-   %APPDATA%\Autodesk\ApplicationPlugins\AutoCADFoundations.bundle
-   ```
-
+1. Скачайте [AutoCADFoundations.bundle.zip](https://github.com/SvetaPav/AutoCADFoundations/releases/latest/download/AutoCADFoundations.bundle.zip) из последнего релиза.
 2. Закройте AutoCAD.
 3. Нажмите `Win+R`, введите следующий путь и нажмите Enter:
 
@@ -36,7 +31,7 @@
    %APPDATA%\Autodesk\ApplicationPlugins
    ```
 
-4. Скопируйте туда целиком папку `AutoCADFoundations.bundle`. Должно получиться:
+4. Распакуйте архив в эту папку. Должно получиться:
 
    ```text
    AutoCADFoundations.bundle\
