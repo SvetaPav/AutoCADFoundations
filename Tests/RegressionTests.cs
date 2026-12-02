@@ -1,0 +1,447 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Runtime;
+using AcApplication = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace AutoCADFoundations.Tests
+{
+    public sealed class RegressionTestCommands
+    {
+        [CommandMethod("KRFOUNDTESTS")]
+        public void Run()
+        {
+            string work = Environment.GetEnvironmentVariable("KRFOUND_TEST_WORK");
+            if (string.IsNullOrWhiteSpace(work))
+                work = Path.Combine(Directory.GetCurrentDirectory(), ".work");
+            Directory.CreateDirectory(work);
+
+            var suite = new RegressionSuite();
+            string resultsPath = Path.Combine(work, "results.txt");
+            try
+            {
+                suite.Run();
+                File.WriteAllText(resultsPath, suite.Report.ToString(), Encoding.UTF8);
+                File.WriteAllText(Path.Combine(work, "passed.flag"), "PASS", Encoding.ASCII);
+                AcApplication.DocumentManager.MdiActiveDocument?.Editor.WriteMessage(
+                    "\nAll AutoCAD Foundations regression tests passed.\n");
+            }
+            catch (System.Exception error)
+            {
+                suite.Report.AppendLine("UNHANDLED: " + error);
+                File.WriteAllText(resultsPath, suite.Report.ToString(), Encoding.UTF8);
+                throw;
+            }
+        }
+    }
+
+    internal sealed class RegressionSuite
+    {
+        private TestPaths _paths;
+
+        internal StringBuilder Report { get; } = new StringBuilder();
+
+        internal void Run()
+        {
+            _paths = TestPaths.Load();
+            RunCase("Label normalization", TestLabelNormalization);
+            RunCase("GXR sections and slabs", TestGxr);
+            RunCase("NKL block 1 selection and slabs", TestNkl1);
+            RunCase("NKL block 2 hyphenated labels", TestNkl2);
+            RunCase("BZV sections, slabs and piles", TestBzv);
+            RunCase("PTR direct labels and small scale", TestPtr);
+            Report.AppendLine("PASS: 6 test groups.");
+        }
+
+        private void RunCase(string name, Action test)
+        {
+            try
+            {
+                test();
+                Report.AppendLine("PASS: " + name);
+            }
+            catch (System.Exception error)
+            {
+                Report.AppendLine("FAIL: " + name + ": " + error.Message);
+                throw;
+            }
+        }
+
+        private void TestLabelNormalization()
+        {
+            Equal("28", BoreholeReader.NormalizeName("Скв. 28"), "Dotted label");
+            Equal("28", BoreholeReader.NormalizeName("Скв28"), "Compact label");
+            Equal("28", BoreholeReader.NormalizeName("Скважина 28"), "Full label");
+            Equal("ТСЗ-21", BoreholeReader.NormalizeName("Скв,ТСЗ-21"), "Comma label");
+            Equal("7", BoreholeReader.NormalizeName("Скв-7"), "Hyphenated label");
+            Equal("ТСЗ-21", BoreholeReader.NormalizeName("ТСЗ-21"), "Full borehole name");
+            Equal("21", BoreholeReader.NormalizeName("21"), "Short borehole name");
+        }
+
+        private void TestGxr()
+        {
+            using (Database database = OpenSource(_paths.Template))
+            {
+                List<ScaleMark> marks = ScaleReader.Read(database);
+                List<SectionScale> scales = ScaleReader.ReadAll(marks);
+                Equal(714, marks.Count, "GXR scale marks");
+                Equal(17, scales.Count, "GXR scales");
+                SequenceEqual(
+                    new[] { "3", "2", "1", "17", "16", "15", "11" },
+                    BoreholeReader.Read(database, marks, scales[0]).Select(b => b.NormalizedName),
+                    "GXR first section");
+
+                List<SectionScale> selected = BoreholeReader.DetectScales(database, marks, "1,2,3");
+                Equal(4, selected.Count, "GXR repeated sections");
+                var missingByScale = new List<List<string>>();
+                foreach (SectionScale scale in selected)
+                {
+                    Near(1000.0, scale.UnitsPerMetre, 1e-9, "GXR units per metre");
+                    List<Borehole> boreholes = BoreholeReader.Select(
+                        database, marks, scale, "1,2,3", out List<string> missing);
+                    Equal(3, boreholes.Count, "GXR selected boreholes");
+                    missingByScale.Add(missing);
+                }
+                Equal(0, BoreholeReader.MissingOnAllScales(missingByScale).Count, "GXR missing boreholes");
+                DrawAndVerify(database, marks, "1,2,3", "TEST_GXR", false, 1.0);
+            }
+        }
+
+        private void TestNkl1()
+        {
+            using (Database database = OpenSource(_paths.Nkl1))
+            {
+                List<ScaleMark> marks = ScaleReader.Read(database);
+                List<SectionScale> scales = ScaleReader.ReadAll(marks);
+                Equal(239, marks.Count, "NKL1 scale marks");
+                Equal(6, scales.Count, "NKL1 scales");
+
+                List<SectionScale> selected = BoreholeReader.DetectScales(database, marks, "21,19,23");
+                Equal(2, selected.Count, "NKL1 split sections");
+                var missingByScale = new List<List<string>>();
+                foreach (SectionScale scale in selected)
+                {
+                    Near(100.0, scale.UnitsPerMetre, 1e-9, "NKL1 units per metre");
+                    List<Borehole> boreholes = BoreholeReader.Select(
+                        database, marks, scale, "21,19,23", out List<string> missing);
+                    Equal(2, boreholes.Count, "NKL1 selected boreholes");
+                    missingByScale.Add(missing);
+                }
+                Equal(0, BoreholeReader.MissingOnAllScales(missingByScale).Count, "NKL1 missing on all scales");
+
+                bool commonSectionError = false;
+                try
+                {
+                    BoreholeReader.DetectScales(database, marks, "17,23");
+                }
+                catch (InvalidOperationException error)
+                {
+                    commonSectionError = error.Message.Contains("Не найден общий разрез");
+                }
+                Check(commonSectionError, "NKL1 missing common section error");
+
+                List<SectionScale> bridged = BoreholeReader.DetectScales(database, marks, "17,23,25");
+                Equal(2, bridged.Count, "NKL1 bridged sections");
+                foreach (SectionScale scale in bridged)
+                {
+                    List<Borehole> boreholes = BoreholeReader.Select(
+                        database, marks, scale, "17,23,25", out _);
+                    Equal(2, boreholes.Count, "NKL1 bridged boreholes");
+                }
+                DrawAndVerify(database, marks, "21,19,23", "TEST_NKL1", false, 0.1);
+            }
+        }
+
+        private void TestNkl2()
+        {
+            using (Database database = OpenSource(_paths.Nkl2))
+            {
+                List<ScaleMark> marks = ScaleReader.Read(database);
+                List<SectionScale> scales = ScaleReader.ReadAll(marks);
+                Equal(310, marks.Count, "NKL2 scale marks");
+                Equal(8, scales.Count, "NKL2 scales");
+
+                List<SectionScale> direct = BoreholeReader.DetectScales(database, marks, "7,21");
+                Equal(1, direct.Count, "NKL2 direct section");
+                List<Borehole> directBoreholes = BoreholeReader.Select(
+                    database, marks, direct[0], "7,21", out List<string> directMissing);
+                Equal(0, directMissing.Count, "NKL2 direct missing");
+                SequenceEqual(new[] { "7", "ТСЗ-21" },
+                    directBoreholes.Select(b => b.NormalizedName), "NKL2 direct pair");
+
+                List<SectionScale> withIntermediate = BoreholeReader.DetectScales(database, marks, "7,28,21");
+                Equal(1, withIntermediate.Count, "NKL2 intermediate section");
+                List<Borehole> intermediateBoreholes = BoreholeReader.Select(
+                    database, marks, withIntermediate[0], "7,28,21", out List<string> intermediateMissing);
+                Equal(0, intermediateMissing.Count, "NKL2 intermediate missing");
+                SequenceEqual(new[] { "7", "ТСЗ-28", "ТСЗ-21" },
+                    intermediateBoreholes.Select(b => b.NormalizedName), "NKL2 intermediate pairs");
+
+                List<SectionScale> adjacent = BoreholeReader.DetectScales(database, marks, "3,21,27,23,24");
+                Equal(1, adjacent.Count, "NKL2 adjacent section");
+                Equal(5, BoreholeReader.Select(database, marks, adjacent[0], "3,21,27,23,24", out _).Count,
+                    "NKL2 adjacent boreholes");
+                DrawAndVerify(database, marks, "7,21", "TEST_NKL2", false, 0.1);
+            }
+        }
+
+        private void TestBzv()
+        {
+            using (Database database = OpenSource(_paths.Bzv))
+            {
+                List<ScaleMark> marks = ScaleReader.Read(database);
+                List<SectionScale> scales = ScaleReader.ReadAll(marks);
+                Equal(253, marks.Count, "BZV scale marks");
+                Equal(13, scales.Count, "BZV scales");
+                Check(scales.All(scale => Math.Abs(scale.UnitsPerMetre - 1000.0) < 1e-9),
+                    "BZV units per metre");
+                SequenceEqual(new[] { "28", "29", "15", "16" },
+                    BoreholeReader.Read(database, marks, scales[0]).Select(b => b.NormalizedName),
+                    "BZV first section");
+
+                List<SectionScale> single = BoreholeReader.DetectScales(database, marks, "28,29,15,16");
+                Equal(1, single.Count, "BZV single section");
+                Equal(4, BoreholeReader.Select(database, marks, single[0], "28,29,15,16", out _).Count,
+                    "BZV single section boreholes");
+
+                List<SectionScale> repeated = BoreholeReader.DetectScales(
+                    database, marks, "6,7,25,20,21,19,29");
+                Equal(2, repeated.Count, "BZV repeated sections");
+                foreach (SectionScale scale in repeated)
+                    Equal(7, BoreholeReader.Select(database, marks, scale, "6,7,25,20,21,19,29", out _).Count,
+                        "BZV repeated section boreholes");
+                DrawAndVerify(database, marks, "28,29", "TEST_BZV", true, 1.0);
+            }
+        }
+
+        private void TestPtr()
+        {
+            using (Database database = OpenSource(_paths.Ptr))
+            {
+                List<ScaleMark> marks = ScaleReader.Read(database);
+                List<SectionScale> scales = ScaleReader.ReadAll(marks);
+                Equal(149, marks.Count, "PTR scale marks");
+                Equal(4, scales.Count, "PTR scales");
+                Check(scales.All(scale => Math.Abs(scale.UnitsPerMetre - 10.0) < 1e-9),
+                    "PTR units per metre");
+                SequenceEqual(new[] { "1", "3", "4", "6", "7" },
+                    BoreholeReader.Read(database, marks, scales[0]).Select(b => b.NormalizedName),
+                    "PTR first section");
+
+                List<SectionScale> direct = BoreholeReader.DetectScales(database, marks, "1,2");
+                Equal(1, direct.Count, "PTR 1-2 section");
+                List<Borehole> directBoreholes = BoreholeReader.Select(
+                    database, marks, direct[0], "1,2", out List<string> missing);
+                Equal(0, missing.Count, "PTR 1-2 missing");
+                SequenceEqual(new[] { "1", "2" },
+                    directBoreholes.Select(b => b.NormalizedName), "PTR 1-2 pair");
+
+                List<SectionScale> second = BoreholeReader.DetectScales(database, marks, "7,8");
+                Equal(1, second.Count, "PTR 7-8 section");
+                Equal(2, BoreholeReader.Select(database, marks, second[0], "7,8", out _).Count,
+                    "PTR 7-8 pair");
+                DrawAndVerify(database, marks, "1,2", "TEST_PTR", false, 0.01);
+            }
+        }
+
+        private void DrawAndVerify(
+            Database source,
+            List<ScaleMark> marks,
+            string requestedNames,
+            string sectionName,
+            bool drawPiles,
+            double expectedScale)
+        {
+            Document document = AcApplication.DocumentManager.MdiActiveDocument;
+            int pilesBefore = CountPiles(document.Database);
+            int expectedCaps = 0;
+            using (document.LockDocument())
+            using (TemplateBlocks template = TemplateBlocks.Open(_paths.Template))
+            {
+                var drawer = new FoundationDrawer(document, template);
+                List<SectionScale> scales = BoreholeReader.DetectScales(source, marks, requestedNames);
+                foreach (SectionScale scale in scales)
+                {
+                    List<Borehole> boreholes = BoreholeReader.Select(
+                        source, marks, scale, requestedNames, out _);
+                    var data = new FoundationData
+                    {
+                        Name = sectionName,
+                        CapBottom = scale.MinimumLevel + 1.0,
+                        CapThickness = 1.2,
+                        PreparationThickness = 0.2,
+                        DrawPiles = drawPiles,
+                        PileSize = 300
+                    };
+                    data.PileTop = data.CapTop;
+                    data.PileBottom = data.PileTop - 8.0;
+                    for (int index = 1; index < boreholes.Count; index++)
+                    {
+                        drawer.Draw(data, boreholes[index - 1].X, boreholes[index].X, scale);
+                        expectedCaps++;
+                    }
+                }
+            }
+
+            string capLayer = FoundationLayers.CapLayer(sectionName);
+            int caps = 0;
+            int titles = 0;
+            using (Transaction transaction = document.Database.TransactionManager.StartTransaction())
+            {
+                var blockTable = (BlockTable)transaction.GetObject(document.Database.BlockTableId, OpenMode.ForRead);
+                var modelSpace = (BlockTableRecord)transaction.GetObject(
+                    blockTable[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                foreach (ObjectId id in modelSpace)
+                {
+                    DBObject item = transaction.GetObject(id, OpenMode.ForRead);
+                    if (!(item is Entity entity) || entity.Layer != capLayer)
+                        continue;
+                    if (item is BlockReference block)
+                    {
+                        caps++;
+                        Near(expectedScale, block.ScaleFactors.X, 1e-9, sectionName + " cap scale");
+                    }
+                    if (item is DBText text && text.TextString.StartsWith(sectionName + " ", StringComparison.Ordinal))
+                        titles++;
+                }
+                transaction.Commit();
+            }
+            Equal(expectedCaps, caps, sectionName + " cap count");
+            Equal(expectedCaps, titles, sectionName + " title count");
+            Equal(drawPiles ? expectedCaps : 0, CountPiles(document.Database) - pilesBefore,
+                sectionName + " pile count");
+        }
+
+        private static int CountPiles(Database database)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+                var modelSpace = (BlockTableRecord)transaction.GetObject(
+                    blockTable[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                int count = modelSpace.Cast<ObjectId>()
+                    .Select(id => transaction.GetObject(id, OpenMode.ForRead))
+                    .Count(item => item is BlockReference block && block.Layer == FoundationLayers.Pile);
+                transaction.Commit();
+                return count;
+            }
+        }
+
+        private static Database OpenSource(string path)
+        {
+            var database = new Database(false, true);
+            Database previous = HostApplicationServices.WorkingDatabase;
+            try
+            {
+                HostApplicationServices.WorkingDatabase = database;
+                database.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, false, null);
+                database.CloseInput(true);
+                return database;
+            }
+            catch
+            {
+                database.Dispose();
+                throw;
+            }
+            finally
+            {
+                HostApplicationServices.WorkingDatabase = previous;
+            }
+        }
+
+        private static void Check(bool condition, string message)
+        {
+            if (!condition)
+                throw new InvalidOperationException(message);
+        }
+
+        private static void Equal<T>(T expected, T actual, string message)
+        {
+            if (!EqualityComparer<T>.Default.Equals(expected, actual))
+                throw new InvalidOperationException($"{message}: expected {expected}, actual {actual}");
+        }
+
+        private static void Near(double expected, double actual, double tolerance, string message)
+        {
+            if (Math.Abs(expected - actual) > tolerance)
+                throw new InvalidOperationException($"{message}: expected {expected}, actual {actual}");
+        }
+
+        private static void SequenceEqual(IEnumerable<string> expected, IEnumerable<string> actual, string message)
+        {
+            string expectedText = string.Join(",", expected);
+            string actualText = string.Join(",", actual);
+            if (expectedText != actualText)
+                throw new InvalidOperationException($"{message}: expected {expectedText}, actual {actualText}");
+        }
+    }
+
+    internal sealed class TestPaths
+    {
+        internal string Template { get; private set; }
+        internal string Nkl1 { get; private set; }
+        internal string Nkl2 { get; private set; }
+        internal string Bzv { get; private set; }
+        internal string Ptr { get; private set; }
+
+        internal static TestPaths Load()
+        {
+            string configurationPath = Environment.GetEnvironmentVariable("KRFOUND_TEST_PATHS");
+            if (string.IsNullOrWhiteSpace(configurationPath))
+            {
+                string assemblyDirectory = Path.GetDirectoryName(typeof(TestPaths).Assembly.Location);
+                configurationPath = Path.GetFullPath(Path.Combine(
+                    assemblyDirectory, "..", "..", "..", "test-paths.local.txt"));
+            }
+            if (!File.Exists(configurationPath))
+                throw new InvalidOperationException(
+                    "Create Tests/test-paths.local.txt from Tests/test-paths.local.example.txt.");
+
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in File.ReadAllLines(configurationPath, Encoding.UTF8))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal))
+                    continue;
+                int separator = trimmed.IndexOf('=');
+                if (separator <= 0)
+                    throw new InvalidOperationException("Invalid line in the local test paths configuration.");
+                values[trimmed.Substring(0, separator).Trim()] = trimmed.Substring(separator + 1).Trim();
+            }
+
+            var paths = new TestPaths
+            {
+                Template = GetRequired(values, "Template"),
+                Nkl1 = GetRequired(values, "Nkl1"),
+                Nkl2 = GetRequired(values, "Nkl2"),
+                Bzv = GetRequired(values, "Bzv"),
+                Ptr = GetRequired(values, "Ptr")
+            };
+            Validate(paths.Template, "Template");
+            Validate(paths.Nkl1, "Nkl1");
+            Validate(paths.Nkl2, "Nkl2");
+            Validate(paths.Bzv, "Bzv");
+            Validate(paths.Ptr, "Ptr");
+            return paths;
+        }
+
+        private static string GetRequired(IReadOnlyDictionary<string, string> values, string key)
+        {
+            if (!values.TryGetValue(key, out string value) || value.Length == 0)
+                throw new InvalidOperationException($"Missing '{key}' in the local test paths configuration.");
+            return value;
+        }
+
+        private static void Validate(string path, string key)
+        {
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (!File.Exists(path))
+                throw new InvalidOperationException($"Test DWG for '{key}' was not found. Check the local configuration.");
+        }
+    }
+}

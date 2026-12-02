@@ -1,0 +1,6 @@
+# Copy this file to test-paths.local.txt and replace the placeholders with full DWG paths.
+Template=<full path to the template and GXR drawing>
+Nkl1=<full path to the first NKL drawing>
+Nkl2=<full path to the second NKL drawing>
+Bzv=<full path to the BZV drawing>
+Ptr=<full path to the PTR drawing; use an extended path if needed>
