@@ -19,7 +19,7 @@ namespace AutoCADFoundations
         private const string DirectBoreholeLayer = "Выработки";
 
         private static readonly Regex LabelRegex = new Regex(
-            @"скв(?:ажина|(?=[\s.,:;0-9]))\s*[.,:]?\s*([A-ZА-Я0-9]+(?:-[A-ZА-Я0-9]+)*)",
+            @"скв(?:ажина|(?=[\s.,:;0-9-]))\s*[.,:;-]?\s*([A-ZА-Я0-9]+(?:-[A-ZА-Я0-9]+)*)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private sealed class GxrLabel
@@ -257,7 +257,7 @@ namespace AutoCADFoundations
             if (match.Success)
                 name = match.Groups[1].Value;
             else
-                name = Regex.Replace(name, @"^скв(?:ажина)?\s*[.,:]?\s*",
+                name = Regex.Replace(name, @"^скв(?:ажина)?\s*[.,:;-]?\s*",
                     string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             return Regex.Replace(name, @"\s+", string.Empty).ToUpperInvariant();
         }
