@@ -4,3 +4,4 @@ obj/
 *.user
 *.suo
 Tests/.work/
+Tests/test-paths.local.txt
