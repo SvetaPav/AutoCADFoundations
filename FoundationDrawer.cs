@@ -13,7 +13,8 @@ namespace AutoCADFoundations
 {
     internal static class FoundationLayers
     {
-        public const string Pile = "КР_Сваи_21";
+        public const string Pile = "КР_Сваи";
+        public const string TemplatePile = "КР_Сваи_21";
         public static readonly IReadOnlyList<Color> CapColors = new[]
         {
             Color.FromRgb(0, 176, 80),
@@ -105,7 +106,7 @@ namespace AutoCADFoundations
                     if (!(transaction.GetObject(id, OpenMode.ForRead) is BlockReference block))
                         continue;
                     string effectiveName = BlockReferenceNames.Effective(transaction, block);
-                    if (effectiveName == "Свая" && block.Layer == FoundationLayers.Pile && !_sources.ContainsKey("Свая"))
+                    if (effectiveName == "Свая" && block.Layer == FoundationLayers.TemplatePile && !_sources.ContainsKey("Свая"))
                         _sources.Add("Свая", id);
                     foreach (KeyValuePair<string, string> pair in FoundationLayers.Caps)
                     {
@@ -253,6 +254,7 @@ namespace AutoCADFoundations
 
                     if (data.DrawPiles)
                     {
+                        EnsureLayer(transaction, _document.Database, FoundationLayers.Pile);
                         pileId = _template.CloneTo(_template.Source("Свая"), modelSpace.ObjectId);
                         created.Add(pileId);
                         var pile = (BlockReference)transaction.GetObject(pileId, OpenMode.ForWrite);
@@ -303,17 +305,17 @@ namespace AutoCADFoundations
                 if (existing.Color.ColorIndex == 7)
                 {
                     existing.UpgradeOpen();
-                    existing.Color = AvailableCapColor(transaction, layers);
+                    existing.Color = AvailableLayerColor(transaction, layers);
                 }
                 return;
             }
             layers.UpgradeOpen();
-            var layer = new LayerTableRecord { Name = name, Color = AvailableCapColor(transaction, layers) };
+            var layer = new LayerTableRecord { Name = name, Color = AvailableLayerColor(transaction, layers) };
             layers.Add(layer);
             transaction.AddNewlyCreatedDBObject(layer, true);
         }
 
-        private static Color AvailableCapColor(Transaction transaction, LayerTable layers)
+        private static Color AvailableLayerColor(Transaction transaction, LayerTable layers)
         {
             var usedColors = new HashSet<int>();
             foreach (ObjectId id in layers)
