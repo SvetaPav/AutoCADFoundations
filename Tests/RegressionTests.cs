@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -91,6 +92,90 @@ namespace AutoCADFoundations.Tests
             Near(100.0, data.CapBottom, 1e-9, "Default cap bottom");
             Near(data.CapBottom + 0.5, data.PileTop, 1e-9, "Default pile top");
             Near(data.PileTop - 10.0, data.PileBottom, 1e-9, "Default pile bottom");
+
+            using (var dialog = new FoundationDialog(null))
+            {
+                SetDialogText(dialog, "_capBottom", "160");
+                Near(160.5, DialogLevel(dialog, "_pileTop"), 1e-9, "Automatic pile top");
+                Near(150.5, DialogLevel(dialog, "_pileBottom"), 1e-9, "Automatic pile bottom");
+
+                SetDialogText(dialog, "_pileTop", "161,25");
+                SetDialogText(dialog, "_capBottom", "170");
+                Near(161.25, DialogLevel(dialog, "_pileTop"), 1e-9, "Manual pile top preserved");
+                Near(151.25, DialogLevel(dialog, "_pileBottom"), 1e-9,
+                    "Automatic bottom follows manual top");
+
+                SetDialogText(dialog, "_boreholes", "1,2");
+                AcceptDialog(dialog);
+                Check(dialog.Data != null && !dialog.Data.PileTopAutomatic && dialog.Data.PileBottomAutomatic,
+                    "Pile input state saved");
+
+                using (var restored = new FoundationDialog(dialog.Data))
+                {
+                    SetDialogText(restored, "_capBottom", "180");
+                    Near(161.25, DialogLevel(restored, "_pileTop"), 1e-9,
+                        "Restored manual pile top preserved");
+                    Near(151.25, DialogLevel(restored, "_pileBottom"), 1e-9,
+                        "Restored automatic pile bottom preserved");
+
+                    SetDialogText(restored, "_pileBottom", "149,75");
+                    SetDialogText(restored, "_capBottom", "190");
+                    Near(161.25, DialogLevel(restored, "_pileTop"), 1e-9,
+                        "Manual top remains independent");
+                    Near(149.75, DialogLevel(restored, "_pileBottom"), 1e-9,
+                        "Manual bottom remains independent");
+                    AcceptDialog(restored);
+                    Check(restored.Data != null && !restored.Data.PileTopAutomatic &&
+                        !restored.Data.PileBottomAutomatic, "Both manual pile values saved");
+
+                    using (var manual = new FoundationDialog(restored.Data))
+                    {
+                        SetDialogText(manual, "_capBottom", "200");
+                        Near(161.25, DialogLevel(manual, "_pileTop"), 1e-9,
+                            "Reopened manual top preserved");
+                        Near(149.75, DialogLevel(manual, "_pileBottom"), 1e-9,
+                            "Reopened manual bottom preserved");
+                    }
+                }
+            }
+
+            using (var dialog = new FoundationDialog(null))
+            {
+                SetDialogText(dialog, "_pileBottom", "88,8");
+                SetDialogText(dialog, "_capBottom", "120");
+                Near(120.5, DialogLevel(dialog, "_pileTop"), 1e-9,
+                    "Automatic top with manual bottom");
+                Near(88.8, DialogLevel(dialog, "_pileBottom"), 1e-9,
+                    "Manual bottom with automatic top");
+            }
+        }
+
+        private static void SetDialogText(FoundationDialog dialog, string fieldName, string value)
+        {
+            object control = DialogControl(dialog, fieldName);
+            control.GetType().GetProperty("Text").SetValue(control, value);
+        }
+
+        private static double DialogLevel(FoundationDialog dialog, string fieldName)
+        {
+            object control = DialogControl(dialog, fieldName);
+            return TextValues.ParseLevel((string)control.GetType().GetProperty("Text").GetValue(control));
+        }
+
+        private static object DialogControl(FoundationDialog dialog, string fieldName)
+        {
+            FieldInfo field = typeof(FoundationDialog).GetField(
+                fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null)
+                throw new InvalidOperationException("Dialog field not found: " + fieldName);
+            return field.GetValue(dialog);
+        }
+
+        private static void AcceptDialog(FoundationDialog dialog)
+        {
+            MethodInfo accept = typeof(FoundationDialog).GetMethod(
+                "Accept", BindingFlags.Instance | BindingFlags.NonPublic);
+            accept.Invoke(dialog, new object[] { null, EventArgs.Empty });
         }
 
         private void TestGxr()
@@ -184,14 +269,26 @@ namespace AutoCADFoundations.Tests
                 DrawAndVerify(database, marks, "5,25", "TEST_NKL2_5_25", false, 0.1);
 
                 List<SectionScale> combined = BoreholeReader.DetectScales(database, marks, "1,6,10,5,25");
-                Equal(2, combined.Count, "NKL2 combined sections");
+                Equal(4, combined.Count, "NKL2 combined sections");
                 var combinedMissing = new List<List<string>>();
+                SectionScale scale525 = combined.Single(scale => Math.Abs(scale.X - 16007.962) < 0.001);
+                SequenceEqual(new[] { "ТСЗ-5", "ТСЗ-25" }, BoreholeReader.Select(
+                    database, marks, scale525, "1,6,10,5,25", out List<string> missing)
+                    .Select(b => b.NormalizedName), "NKL2 combined 5-25");
+                combinedMissing.Add(missing);
+                SectionScale scale1025 = combined.Single(scale => Math.Abs(scale.X - 11321.236) < 0.001);
                 SequenceEqual(new[] { "ТСЗ-10", "ТСЗ-25" }, BoreholeReader.Select(
-                    database, marks, combined[0], "1,6,10,5,25", out List<string> missing)
+                    database, marks, scale1025, "1,6,10,5,25", out missing)
                     .Select(b => b.NormalizedName), "NKL2 combined 10-25");
                 combinedMissing.Add(missing);
+                SectionScale scale610 = combined.Single(scale => Math.Abs(scale.X - 13937.870) < 0.001);
+                SequenceEqual(new[] { "ТСЗ-6", "ТСЗ-10" }, BoreholeReader.Select(
+                    database, marks, scale610, "1,6,10,5,25", out missing)
+                    .Select(b => b.NormalizedName), "NKL2 combined 6-10");
+                combinedMissing.Add(missing);
+                SectionScale scale651 = combined.Single(scale => Math.Abs(scale.X - 3519.763) < 0.001);
                 SequenceEqual(new[] { "ТСЗ-6", "ТСЗ-5", "ТСЗ-1" }, BoreholeReader.Select(
-                    database, marks, combined[1], "1,6,10,5,25", out missing)
+                    database, marks, scale651, "1,6,10,5,25", out missing)
                     .Select(b => b.NormalizedName), "NKL2 combined 6-5-1");
                 combinedMissing.Add(missing);
                 Equal(0, BoreholeReader.MissingOnAllScales(combinedMissing).Count,

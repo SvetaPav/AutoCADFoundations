@@ -4,6 +4,7 @@
     <OutputType>Library</OutputType>
     <LangVersion>latest</LangVersion>
     <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>AutoCADFoundations.Tests</RootNamespace>
     <AssemblyName>AutoCADFoundations.Tests</AssemblyName>
   </PropertyGroup>

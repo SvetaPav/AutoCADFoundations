@@ -14,6 +14,8 @@ namespace AutoCADFoundations
         public bool DrawPiles { get; set; } = true;
         public double PileTop { get; set; }
         public double PileBottom { get; set; }
+        public bool PileTopAutomatic { get; set; } = true;
+        public bool PileBottomAutomatic { get; set; } = true;
         public double PileSize { get; set; } = 300.0;
         public string Boreholes { get; set; } = string.Empty;
 
@@ -68,12 +70,17 @@ namespace AutoCADFoundations
         private readonly TextBox _pileBottom = new TextBox();
         private readonly TextBox _pileSize = new TextBox();
         private readonly TextBox _boreholes = new TextBox();
+        private bool _pileTopEdited;
+        private bool _pileBottomEdited;
+        private bool _updatingPileLevels;
 
         public FoundationData Data { get; private set; }
 
         public FoundationDialog(FoundationData previous)
         {
             FoundationData data = previous?.Clone() ?? new FoundationData();
+            _pileTopEdited = !data.PileTopAutomatic;
+            _pileBottomEdited = !data.PileBottomAutomatic;
             Text = "Фундаменты на инженерно-геологическом разрезе";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
@@ -146,9 +153,49 @@ namespace AutoCADFoundations
             Controls.Add(layout);
             AcceptButton = okButton;
             CancelButton = cancelButton;
+            _capBottom.TextChanged += delegate { UpdatePileLevels(); };
+            _pileTop.TextChanged += delegate
+            {
+                if (!_updatingPileLevels)
+                    _pileTopEdited = true;
+            };
+            _pileBottom.TextChanged += delegate
+            {
+                if (!_updatingPileLevels)
+                    _pileBottomEdited = true;
+            };
             _drawPiles.CheckedChanged += delegate { UpdatePileFields(); };
             UpdatePileFields();
             Shown += delegate { _capBottom.Focus(); _capBottom.SelectAll(); };
+        }
+
+        private void UpdatePileLevels()
+        {
+            if (!TextValues.TryParseLevel(_capBottom.Text, out double capBottom))
+                return;
+            double pileTop;
+            if (_pileTopEdited)
+            {
+                if (!TextValues.TryParseLevel(_pileTop.Text, out pileTop))
+                    return;
+            }
+            else
+            {
+                pileTop = capBottom + 0.5;
+            }
+
+            _updatingPileLevels = true;
+            try
+            {
+                if (!_pileTopEdited)
+                    _pileTop.Text = TextValues.FormatLevel(pileTop);
+                if (!_pileBottomEdited)
+                    _pileBottom.Text = TextValues.FormatLevel(pileTop - 10.0);
+            }
+            finally
+            {
+                _updatingPileLevels = false;
+            }
         }
 
         private void UpdatePileFields()
@@ -184,6 +231,8 @@ namespace AutoCADFoundations
                     CapThickness = TextValues.ParseLevel(_capThickness.Text),
                     PreparationThickness = TextValues.ParseLevel(_preparationThickness.Text),
                     DrawPiles = _drawPiles.Checked,
+                    PileTopAutomatic = !_pileTopEdited,
+                    PileBottomAutomatic = !_pileBottomEdited,
                     Boreholes = _boreholes.Text.Trim()
                 };
                 if (data.DrawPiles)

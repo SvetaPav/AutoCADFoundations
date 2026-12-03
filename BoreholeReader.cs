@@ -59,32 +59,11 @@ namespace AutoCADFoundations
                 throw new InvalidOperationException(message);
             }
 
-            var selected = candidates.Where(candidate => candidate.Value.Count == bestMatches).ToList();
-            var covered = new HashSet<string>(selected.SelectMany(candidate => candidate.Value),
-                StringComparer.OrdinalIgnoreCase);
-            var selectedCoverage = new HashSet<string>(selected.Select(CoverageKey), StringComparer.Ordinal);
-            foreach (var candidate in candidates.Where(candidate =>
-                         candidate.Value.Count >= 2 && candidate.Value.Count < bestMatches)
-                         .OrderByDescending(candidate => candidate.Value.Count))
-            {
-                string coverageKey = CoverageKey(candidate);
-                if (selectedCoverage.Contains(coverageKey) ||
-                    candidate.Value.Any(name => !covered.Contains(name)))
-                {
-                    selected.Add(candidate);
-                    covered.UnionWith(candidate.Value);
-                    selectedCoverage.Add(coverageKey);
-                }
-            }
-            return selected.Select(candidate => candidate.Key)
+            return candidates.Where(candidate => candidate.Value.Count >= 2)
+                .Select(candidate => candidate.Key)
                 .OrderByDescending(scale => scale.MinimumY)
                 .ThenBy(scale => scale.X)
                 .ToList();
-        }
-
-        private static string CoverageKey(KeyValuePair<SectionScale, List<string>> candidate)
-        {
-            return string.Join("\n", candidate.Value.OrderBy(name => name, StringComparer.OrdinalIgnoreCase));
         }
 
         public static List<string> MissingOnAllScales(IReadOnlyList<List<string>> missingByScale)
