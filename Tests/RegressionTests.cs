@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.Colors;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Runtime;
 using AcApplication = Autodesk.AutoCAD.ApplicationServices.Application;
@@ -345,6 +346,8 @@ namespace AutoCADFoundations.Tests
                     Equal(7, BoreholeReader.Select(database, marks, scale, "6,7,25,20,21,19,29", out _).Count,
                         "BZV repeated section boreholes");
                 DrawAndVerify(database, marks, "28,29", "TEST_BZV", true, 1.0);
+                SetPileLayerColor(30);
+                DrawAndVerify(database, marks, "28,29", "TEST_BZV_EXISTING", true, 1.0, 30);
             }
         }
 
@@ -384,7 +387,8 @@ namespace AutoCADFoundations.Tests
             string requestedNames,
             string sectionName,
             bool drawPiles,
-            double expectedScale)
+            double expectedScale,
+            int expectedPileColor = FoundationLayers.PileColorIndex)
         {
             Document document = AcApplication.DocumentManager.MdiActiveDocument;
             int pilesBefore = CountPiles(document.Database);
@@ -444,6 +448,8 @@ namespace AutoCADFoundations.Tests
             Equal(expectedCaps, titles, sectionName + " title count");
             Equal(drawPiles ? expectedCaps : 0, CountPiles(document.Database) - pilesBefore,
                 sectionName + " pile count");
+            if (drawPiles)
+                VerifyPileLayer(document.Database, expectedPileColor);
         }
 
         private static int CountPiles(Database database)
@@ -458,6 +464,32 @@ namespace AutoCADFoundations.Tests
                     .Count(item => item is BlockReference block && block.Layer == FoundationLayers.Pile);
                 transaction.Commit();
                 return count;
+            }
+        }
+
+        private static void SetPileLayerColor(short colorIndex)
+        {
+            Database database = AcApplication.DocumentManager.MdiActiveDocument.Database;
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForWrite);
+                var layer = (LayerTableRecord)transaction.GetObject(
+                    layers[FoundationLayers.Pile], OpenMode.ForWrite);
+                layer.Color = Color.FromColorIndex(ColorMethod.ByAci, colorIndex);
+                transaction.Commit();
+            }
+        }
+
+        private static void VerifyPileLayer(Database database, int expectedColor)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
+                Check(layers.Has(FoundationLayers.Pile), "Pile layer exists");
+                var layer = (LayerTableRecord)transaction.GetObject(
+                    layers[FoundationLayers.Pile], OpenMode.ForRead);
+                Equal(expectedColor, layer.Color.ColorIndex, "Pile layer ACI color");
+                transaction.Commit();
             }
         }
 

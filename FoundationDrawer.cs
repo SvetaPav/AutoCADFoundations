@@ -15,6 +15,7 @@ namespace AutoCADFoundations
     {
         public const string Pile = "КР_Сваи";
         public const string TemplatePile = "КР_Сваи_21";
+        public const short PileColorIndex = 114;
         public static readonly IReadOnlyList<Color> CapColors = new[]
         {
             Color.FromRgb(0, 176, 80),
@@ -254,7 +255,8 @@ namespace AutoCADFoundations
 
                     if (data.DrawPiles)
                     {
-                        EnsureLayer(transaction, _document.Database, FoundationLayers.Pile);
+                        EnsureLayer(transaction, _document.Database, FoundationLayers.Pile,
+                            FoundationLayers.PileColorIndex);
                         pileId = _template.CloneTo(_template.Source("Свая"), modelSpace.ObjectId);
                         created.Add(pileId);
                         var pile = (BlockReference)transaction.GetObject(pileId, OpenMode.ForWrite);
@@ -296,21 +298,28 @@ namespace AutoCADFoundations
             }
         }
 
-        private static void EnsureLayer(Transaction transaction, Database database, string name)
+        private static void EnsureLayer(
+            Transaction transaction,
+            Database database,
+            string name,
+            short? colorIndex = null)
         {
             var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
+            Color color = colorIndex.HasValue
+                ? Color.FromColorIndex(ColorMethod.ByAci, colorIndex.Value)
+                : AvailableLayerColor(transaction, layers);
             if (layers.Has(name))
             {
                 var existing = (LayerTableRecord)transaction.GetObject(layers[name], OpenMode.ForRead);
-                if (existing.Color.ColorIndex == 7)
+                if (!colorIndex.HasValue && existing.Color.ColorIndex == 7)
                 {
                     existing.UpgradeOpen();
-                    existing.Color = AvailableLayerColor(transaction, layers);
+                    existing.Color = color;
                 }
                 return;
             }
             layers.UpgradeOpen();
-            var layer = new LayerTableRecord { Name = name, Color = AvailableLayerColor(transaction, layers) };
+            var layer = new LayerTableRecord { Name = name, Color = color };
             layers.Add(layer);
             transaction.AddNewlyCreatedDBObject(layer, true);
         }
