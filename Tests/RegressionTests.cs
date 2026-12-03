@@ -393,6 +393,7 @@ namespace AutoCADFoundations.Tests
             Document document = AcApplication.DocumentManager.MdiActiveDocument;
             int pilesBefore = CountPiles(document.Database);
             int expectedCaps = 0;
+            var expectedTitles = new HashSet<string>(StringComparer.Ordinal);
             using (document.LockDocument())
             using (TemplateBlocks template = TemplateBlocks.Open(_paths.Template))
             {
@@ -413,6 +414,7 @@ namespace AutoCADFoundations.Tests
                     };
                     data.PileTop = data.CapTop;
                     data.PileBottom = data.PileTop - 8.0;
+                    expectedTitles.Add($"{sectionName} {TextValues.FormatLevel(data.CapBottom)}м");
                     for (int index = 1; index < boreholes.Count; index++)
                     {
                         drawer.Draw(data, boreholes[index - 1].X, boreholes[index].X, scale);
@@ -440,7 +442,11 @@ namespace AutoCADFoundations.Tests
                         Near(expectedScale, block.ScaleFactors.X, 1e-9, sectionName + " cap scale");
                     }
                     if (item is DBText text && text.TextString.StartsWith(sectionName + " ", StringComparison.Ordinal))
+                    {
+                        Check(expectedTitles.Contains(text.TextString),
+                            sectionName + " title uses cap bottom: " + text.TextString);
                         titles++;
+                    }
                 }
                 transaction.Commit();
             }

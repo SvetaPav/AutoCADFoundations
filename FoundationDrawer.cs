@@ -412,7 +412,7 @@ namespace AutoCADFoundations
             string capLayer = FoundationLayers.CapLayer(data.Name);
             double center = (left + right) / 2.0;
 
-            AddText(transaction, modelSpace, $"{data.Name} {TextValues.FormatLevel(data.CapTop)}м",
+            AddText(transaction, modelSpace, $"{data.Name} {TextValues.FormatLevel(data.CapBottom)}м",
                 new Point3d(center, capTopY + 1.4 * height, 0), height, capLayer, created);
             AddLine(transaction, modelSpace, new Point3d(center, capTopY, 0),
                 new Point3d(center, capTopY + 1.1 * height, 0), capLayer, created);
