@@ -7,15 +7,21 @@ namespace AutoCADFoundations
     internal sealed class FoundationData
     {
         public string Name { get; set; } = "С1";
-        public double CapBottom { get; set; } = -1.2;
+        public double CapBottom { get; set; } = 100.0;
         public double CapThickness { get; set; } = 1.2;
         public double PreparationThickness { get; set; } = 0.2;
         public double CapTop => CapBottom + CapThickness;
         public bool DrawPiles { get; set; } = true;
-        public double PileTop { get; set; } = 0.5;
-        public double PileBottom { get; set; } = -9.5;
+        public double PileTop { get; set; }
+        public double PileBottom { get; set; }
         public double PileSize { get; set; } = 300.0;
         public string Boreholes { get; set; } = string.Empty;
+
+        public FoundationData()
+        {
+            PileTop = CapBottom + 0.5;
+            PileBottom = PileTop - 10.0;
+        }
 
         public string TemplateKind
         {

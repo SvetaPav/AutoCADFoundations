@@ -49,12 +49,13 @@ namespace AutoCADFoundations.Tests
         {
             _paths = TestPaths.Load();
             RunCase("Label normalization", TestLabelNormalization);
+            RunCase("Foundation defaults", TestFoundationDefaults);
             RunCase("GXR sections and slabs", TestGxr);
             RunCase("NKL block 1 selection and slabs", TestNkl1);
-            RunCase("NKL block 2 hyphenated labels", TestNkl2);
+            RunCase("NKL block 2 labels and section coverage", TestNkl2);
             RunCase("BZV sections, slabs and piles", TestBzv);
             RunCase("PTR direct labels and small scale", TestPtr);
-            Report.AppendLine("PASS: 6 test groups.");
+            Report.AppendLine("PASS: 7 test groups.");
         }
 
         private void RunCase(string name, Action test)
@@ -78,8 +79,18 @@ namespace AutoCADFoundations.Tests
             Equal("28", BoreholeReader.NormalizeName("Скважина 28"), "Full label");
             Equal("ТСЗ-21", BoreholeReader.NormalizeName("Скв,ТСЗ-21"), "Comma label");
             Equal("7", BoreholeReader.NormalizeName("Скв-7"), "Hyphenated label");
+            Equal("5", BoreholeReader.NormalizeName("Скв-5"), "Hyphenated label 5");
+            Equal("25", BoreholeReader.NormalizeName("Скв-25"), "Hyphenated label 25");
             Equal("ТСЗ-21", BoreholeReader.NormalizeName("ТСЗ-21"), "Full borehole name");
             Equal("21", BoreholeReader.NormalizeName("21"), "Short borehole name");
+        }
+
+        private static void TestFoundationDefaults()
+        {
+            var data = new FoundationData();
+            Near(100.0, data.CapBottom, 1e-9, "Default cap bottom");
+            Near(data.CapBottom + 0.5, data.PileTop, 1e-9, "Default pile top");
+            Near(data.PileTop - 10.0, data.PileBottom, 1e-9, "Default pile bottom");
         }
 
         private void TestGxr()
@@ -164,6 +175,28 @@ namespace AutoCADFoundations.Tests
                 List<SectionScale> scales = ScaleReader.ReadAll(marks);
                 Equal(310, marks.Count, "NKL2 scale marks");
                 Equal(8, scales.Count, "NKL2 scales");
+
+                List<SectionScale> pair525 = BoreholeReader.DetectScales(database, marks, "5,25");
+                Equal(1, pair525.Count, "NKL2 5-25 section");
+                SequenceEqual(new[] { "ТСЗ-5", "ТСЗ-25" }, BoreholeReader.Select(
+                    database, marks, pair525[0], "5,25", out _).Select(b => b.NormalizedName),
+                    "NKL2 5-25 pair");
+                DrawAndVerify(database, marks, "5,25", "TEST_NKL2_5_25", false, 0.1);
+
+                List<SectionScale> combined = BoreholeReader.DetectScales(database, marks, "1,6,10,5,25");
+                Equal(2, combined.Count, "NKL2 combined sections");
+                var combinedMissing = new List<List<string>>();
+                SequenceEqual(new[] { "ТСЗ-10", "ТСЗ-25" }, BoreholeReader.Select(
+                    database, marks, combined[0], "1,6,10,5,25", out List<string> missing)
+                    .Select(b => b.NormalizedName), "NKL2 combined 10-25");
+                combinedMissing.Add(missing);
+                SequenceEqual(new[] { "ТСЗ-6", "ТСЗ-5", "ТСЗ-1" }, BoreholeReader.Select(
+                    database, marks, combined[1], "1,6,10,5,25", out missing)
+                    .Select(b => b.NormalizedName), "NKL2 combined 6-5-1");
+                combinedMissing.Add(missing);
+                Equal(0, BoreholeReader.MissingOnAllScales(combinedMissing).Count,
+                    "NKL2 combined missing on all scales");
+                DrawAndVerify(database, marks, "1,6,10,5,25", "TEST_NKL2_COMBINED", false, 0.1);
 
                 List<SectionScale> direct = BoreholeReader.DetectScales(database, marks, "7,21");
                 Equal(1, direct.Count, "NKL2 direct section");

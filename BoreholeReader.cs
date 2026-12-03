@@ -35,20 +35,20 @@ namespace AutoCADFoundations
             string requestedNames)
         {
             List<string> requested = ParseRequestedNames(requestedNames);
-            var candidates = new List<KeyValuePair<SectionScale, int>>();
+            var candidates = new List<KeyValuePair<SectionScale, List<string>>>();
             foreach (SectionScale scale in ScaleReader.ReadAll(marks))
             {
                 List<Borehole> available = Read(database, marks, scale);
-                int matches = requested.Count(name => available.Any(borehole =>
-                    NamesMatch(borehole.NormalizedName, name)));
-                if (matches > 0)
-                    candidates.Add(new KeyValuePair<SectionScale, int>(scale, matches));
+                List<string> matches = requested.Where(name => available.Any(borehole =>
+                    NamesMatch(borehole.NormalizedName, name))).ToList();
+                if (matches.Count > 0)
+                    candidates.Add(new KeyValuePair<SectionScale, List<string>>(scale, matches));
             }
             if (candidates.Count == 0)
                 throw new InvalidOperationException(
                     "По указанным скважинам не найден разрез. Проверьте номера и подписи скважин.");
 
-            int bestMatches = candidates.Max(candidate => candidate.Value);
+            int bestMatches = candidates.Max(candidate => candidate.Value.Count);
             if (bestMatches < 2)
             {
                 string message = requested.Count == 2
@@ -58,11 +58,33 @@ namespace AutoCADFoundations
                       string.Join(", ", requested) + ".";
                 throw new InvalidOperationException(message);
             }
-            return candidates.Where(candidate => candidate.Value == bestMatches)
-                .Select(candidate => candidate.Key)
+
+            var selected = candidates.Where(candidate => candidate.Value.Count == bestMatches).ToList();
+            var covered = new HashSet<string>(selected.SelectMany(candidate => candidate.Value),
+                StringComparer.OrdinalIgnoreCase);
+            var selectedCoverage = new HashSet<string>(selected.Select(CoverageKey), StringComparer.Ordinal);
+            foreach (var candidate in candidates.Where(candidate =>
+                         candidate.Value.Count >= 2 && candidate.Value.Count < bestMatches)
+                         .OrderByDescending(candidate => candidate.Value.Count))
+            {
+                string coverageKey = CoverageKey(candidate);
+                if (selectedCoverage.Contains(coverageKey) ||
+                    candidate.Value.Any(name => !covered.Contains(name)))
+                {
+                    selected.Add(candidate);
+                    covered.UnionWith(candidate.Value);
+                    selectedCoverage.Add(coverageKey);
+                }
+            }
+            return selected.Select(candidate => candidate.Key)
                 .OrderByDescending(scale => scale.MinimumY)
                 .ThenBy(scale => scale.X)
                 .ToList();
+        }
+
+        private static string CoverageKey(KeyValuePair<SectionScale, List<string>> candidate)
+        {
+            return string.Join("\n", candidate.Value.OrderBy(name => name, StringComparer.OrdinalIgnoreCase));
         }
 
         public static List<string> MissingOnAllScales(IReadOnlyList<List<string>> missingByScale)
